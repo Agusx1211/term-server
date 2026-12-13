@@ -12,9 +12,9 @@ export function configurePwaIdentity(): void {
 export function registerPwaWorker(): void {
   if (!window.isSecureContext || !("serviceWorker" in navigator)) return;
   window.addEventListener("load", () => {
-    void navigator.serviceWorker
-      .register("/sw.js", { scope: "/", updateViaCache: "none" })
-      .catch(() => undefined);
+    void bestEffort(() => navigator.serviceWorker.register("/sw.js", {
+      scope: "/", updateViaCache: "none",
+    }));
   });
 }
 

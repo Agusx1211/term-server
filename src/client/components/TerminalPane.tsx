@@ -169,6 +169,20 @@ import { WorkingDuration } from "./WorkingDuration";
 import { VoiceNoteButton } from "./VoiceNoteButton";
 import { agentStatusPresentation, type AgentStatusTone } from "../lib/agent-status";
 
+// A browser policy may disable WebAssembly entirely. Keep text terminals
+// available in that case, and register all decoders before the first PTY write.
+async function loadImageAddon() {
+  try {
+    // Empty WebAssembly module (magic number + version).
+    await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+    return (await import("@xterm/addon-image")).ImageAddon;
+  } catch {
+    return undefined;
+  }
+}
+
+const ImageAddon = await loadImageAddon();
+
 interface TerminalPaneProps {
   terminal: TerminalInfo;
   config: ClientConfig;
@@ -461,6 +475,18 @@ export function TerminalPane({
       }),
     );
     term.open(host);
+    // The broker answers DA1 and viewport queries, even without a browser.
+    // Limit decoded pixels and history per pane, including cached mobile panes.
+    if (ImageAddon) {
+      term.loadAddon(new ImageAddon({
+        enableSizeReports: false,
+        pixelLimit: 4 * 1024 * 1024,
+        storageLimit: 24,
+        sixelSizeLimit: 8 * 1024 * 1024,
+        iipSizeLimit: 8 * 1024 * 1024,
+        kittySizeLimit: 8 * 1024 * 1024,
+      }));
+    }
     throttleTerminalScrollbarHide(term);
     // Keyboard state (see terminal-keyboard.ts): textarea focus combined with
     // the visual viewport, since focus alone misreads both platforms.
@@ -478,7 +504,7 @@ export function TerminalPane({
       setKeyboardOpen(open);
     };
     const sampleViewport = () => {
-      if (!visualViewport) return;
+      if (!visualViewport || visualViewport.width <= 0 || visualViewport.height <= 0) return;
       viewportCovered = sharedKeyboardViewport.observe({
         width: visualViewport.width,
         height: visualViewport.height,
@@ -839,6 +865,8 @@ export function TerminalPane({
     // newest message is routinely older than any fixed budget even though the
     // connection is perfectly healthy.
     let pendingPingSince: number | undefined;
+    let wakeTimer: number | undefined;
+    let connectingSince = 0;
     let hasSynced = false;
     let recoveringOutput = false;
     let reportedIssue = "";
@@ -849,6 +877,7 @@ export function TerminalPane({
     };
     let serverViewport: TerminalViewportSize | undefined;
     let suspendSocket: (() => void) | undefined;
+    let expireSocket: (() => void) | undefined;
     let terminalEpoch: number | undefined;
     let checkpointMaximumBytes = 0;
     let checkpointBinary = false;
@@ -1264,6 +1293,7 @@ export function TerminalPane({
         url.searchParams.set("sequence", String(resumeSequence));
         if (terminalEpoch !== undefined) url.searchParams.set("epoch", String(terminalEpoch));
       }
+      connectingSince = Date.now();
       const next = new WebSocket(url);
       const socketGeneration = diagnosticsHandle?.socketCreated(next, url.toString()) ?? 0;
       // A reconnect can land on an older broker generation than the last
@@ -1339,17 +1369,21 @@ export function TerminalPane({
       next.binaryType = "arraybuffer";
       socket.current = next;
       next.addEventListener("open", () => {
-        if (!isCurrentSocket(generation, next)) return;
+        if (!isCurrentSocket(generation, next) || closeHandled) return;
         diagnosticsHandle?.socketOpened(next);
         pendingPingSince = undefined;
         reportViewport();
       });
 
       next.addEventListener("message", (event) => {
-        if (!isCurrentSocket(generation, next) || protocolFailed || abandoned) return;
+        if (!isCurrentSocket(generation, next) || protocolFailed || abandoned || closeHandled) return;
         diagnosticsHandle?.socketMessage(next, event.data);
         // Any message answers whatever ping is outstanding: the server is alive.
         pendingPingSince = undefined;
+        if (wakeTimer !== undefined) {
+          clearTimeout(wakeTimer);
+          wakeTimer = undefined;
+        }
         let eagerFrame: TerminalFrame | undefined;
         let queuedBytes = 0;
         if (event.data instanceof ArrayBuffer) {
@@ -1595,11 +1629,12 @@ export function TerminalPane({
           failProtocol(error);
         });
       });
-      next.addEventListener("close", () => {
+      const handleClose = () => {
         if (closeHandled) return;
         closeHandled = true;
         diagnosticsHandle?.socketClosed(next);
         if (!isCurrentSocket(generation, next)) return;
+        expireSocket = undefined;
         recordDebugEvent(terminal.id, { type: "disconnect", cause: "close" });
         // A server exit is sent immediately before the socket closes. Let all
         // messages already delivered by this socket run before invalidating it;
@@ -1658,7 +1693,15 @@ export function TerminalPane({
             connect();
           }, delay);
         });
-      });
+      };
+      next.addEventListener("close", handleClose);
+      expireSocket = () => {
+        // A dead network cannot complete the WebSocket close handshake.
+        // Drain already received output and resume even if close never fires.
+        if (!isCurrentSocket(generation, next) || closeHandled) return;
+        closeTerminalSocket(next, "timeout");
+        handleClose();
+      };
       next.addEventListener("error", () => {
         if (!isCurrentSocket(generation, next)) return;
         next.close();
@@ -1708,6 +1751,7 @@ export function TerminalPane({
         now: Date.now(),
         exited: exited.current,
         readyState: current?.readyState,
+        connectingSince,
         deadSocketTicks,
         hidden: document.hidden,
         visible: visibleState.current,
@@ -1770,12 +1814,42 @@ export function TerminalPane({
         return;
       }
       if (decision.action === "timeout") {
-        closeTerminalSocket(current, "timeout");
+        expireSocket?.();
         return;
       }
       if (pendingPingSince === undefined) pendingPingSince = Date.now();
       current.send(JSON.stringify({ type: "ping" } satisfies ClientTerminalMessage));
     }, TERMINAL_KEEPALIVE_INTERVAL_MS);
+
+    // The browser can restore a socket that still says OPEN after the radio
+    // switched networks. Give it a fresh ping instead of waiting a full minute.
+    const wake = () => {
+      if (document.hidden || !visibleState.current || exited.current || disposed) return;
+      sampleViewport();
+      repaintAndResyncScrollArea.current?.();
+      reportViewport();
+      const current = socket.current;
+      if (!current) {
+        connect();
+        return;
+      }
+      if (current.readyState !== WebSocket.OPEN) return;
+      if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+      pendingPingSince = Date.now();
+      current.send(JSON.stringify({ type: "ping" } satisfies ClientTerminalMessage));
+      wakeTimer = window.setTimeout(() => {
+        wakeTimer = undefined;
+        if (document.hidden || !visibleState.current || exited.current || disposed) return;
+        if (socket.current === current && current.readyState === WebSocket.OPEN
+          && pendingPingSince !== undefined) expireSocket?.();
+      }, 5000);
+    };
+    const restorePage = (event: PageTransitionEvent) => {
+      if (event.persisted) wake();
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pageshow", restorePage);
+    window.addEventListener("online", wake);
 
     const observer = new ResizeObserver(reportViewport);
     observer.observe(host);
@@ -1836,6 +1910,10 @@ export function TerminalPane({
       clearCheckpointTimer();
       viewportReporter.cancel();
       clearInterval(keepaliveTimer);
+      if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("pageshow", restorePage);
+      window.removeEventListener("online", wake);
       renderDisposable.dispose();
       selectionDisposable.dispose();
       recordingDisposable();
@@ -1885,18 +1963,6 @@ export function TerminalPane({
     });
     return () => cancelAnimationFrame(frame);
   }, [active, visible]);
-
-  useEffect(() => {
-    // A backgrounded tab stops animation frames while agent output keeps
-    // growing the buffer, so the scroll range is stale the moment the user
-    // returns — exactly when they scroll. Re-sync on every return to
-    // foreground; nothing else in the pane observes document visibility.
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") repaintAndResyncScrollArea.current?.();
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, []);
 
   useEffect(() => {
     const term = xterm.current;

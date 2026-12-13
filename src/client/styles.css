@@ -118,6 +118,7 @@ body {
   position: fixed; top: var(--visual-viewport-top); left: var(--visual-viewport-left);
   width: var(--visual-viewport-width); height: var(--visual-viewport-height); overflow: hidden;
 }
+#app:empty { pointer-events: none; }
 button, input, select { font: inherit; }
 button { color: inherit; -webkit-tap-highlight-color: transparent; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
@@ -1521,6 +1522,8 @@ body.pane-resizing .layout-divider.horizontal { cursor: row-resize; }
 .status-module-empty { margin: 10px 0 0; color: var(--muted); line-height: 1.4; }
 
 .loading-screen { height: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--editor); color: var(--muted); }
+.startup-recovery { display: grid; justify-items: center; gap: 16px; max-width: 340px; padding: 20px; text-align: center; line-height: 1.5; }
+.startup-recovery .button { min-height: 44px; padding-inline: 20px; }
 .login-shell { height: 100%; overflow: auto; display: grid; place-items: center; padding: 28px; background: radial-gradient(circle at 50% 25%, color-mix(in srgb, var(--accent) 10%, var(--editor)), var(--editor) 48%); }
 .login-card { width: min(360px, 100%); }
 .login-card h1 { margin: 0 0 9px; color: var(--foreground); font-size: 28px; font-weight: 550; letter-spacing: -.02em; }

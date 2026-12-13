@@ -1,3 +1,4 @@
+import { tabStorage } from "./browser-storage";
 import type {
   BrowserResourceSnapshot,
   BrowserTabCommand,
@@ -49,15 +50,24 @@ interface BrowserViewIdStorage {
 
 /** Return the session-scoped browser view id, creating it once when needed. */
 export function getBrowserViewId(
-  storage: BrowserViewIdStorage = sessionStorage,
+  storage: BrowserViewIdStorage = tabStorage,
 ): string {
   const existing = storage.getItem(BROWSER_VIEW_ID_STORAGE_KEY);
   if (existing) return existing;
 
-  const generated = globalThis.crypto?.randomUUID?.();
-  if (!generated) throw new Error("crypto.randomUUID is unavailable");
+  // randomUUID requires a secure context. getRandomValues is also available
+  // on a plain HTTP LAN connection, where the workspace still needs a v4 ID.
+  const generated = crypto.randomUUID?.() ?? randomViewId();
   storage.setItem(BROWSER_VIEW_ID_STORAGE_KEY, generated);
   return generated;
+}
+
+function randomViewId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
 /** Build the exact payload sent to the browser-tab endpoint. */

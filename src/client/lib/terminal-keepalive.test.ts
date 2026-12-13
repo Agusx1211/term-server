@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  TERMINAL_CONNECT_TIMEOUT_MS,
   TERMINAL_KEEPALIVE_DEAD_SOCKET_TICKS,
   TERMINAL_KEEPALIVE_SILENCE_BUDGET_MS,
   TERMINAL_PARSER_STALL_MS,
@@ -17,6 +18,7 @@ function state(overrides: Partial<TerminalKeepaliveState> = {}): TerminalKeepali
     now: NOW,
     exited: false,
     readyState: OPEN,
+    connectingSince: NOW,
     deadSocketTicks: 0,
     hidden: false,
     visible: true,
@@ -28,6 +30,13 @@ function state(overrides: Partial<TerminalKeepaliveState> = {}): TerminalKeepali
 }
 
 describe("terminal keepalive", () => {
+  it("expires a stuck handshake only while the pane is visible", () => {
+    const opening = state({ readyState: 0, connectingSince: NOW - TERMINAL_CONNECT_TIMEOUT_MS });
+    expect(terminalKeepaliveAction(opening).action).toBe("timeout");
+    expect(terminalKeepaliveAction({ ...opening, hidden: true }).action).toBe("idle");
+    expect(terminalKeepaliveAction({ ...opening, now: NOW - 1 }).action).toBe("idle");
+    expect(terminalKeepaliveAction({ ...opening, readyState: OPEN }).action).toBe("ping");
+  });
   it("does nothing for a pane that holds no socket", () => {
     expect(terminalKeepaliveAction(state({ readyState: undefined, deadSocketTicks: 1 })))
       .toEqual({ action: "idle", deadSocketTicks: 0 });

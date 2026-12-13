@@ -296,7 +296,7 @@ function standardQueryExpectations(snapshot: E2ETerminalSnapshot): readonly { re
   return [
     { name: "cursor", request: "\x1b[6n", response: cursorReply(snapshot, false) },
     { name: "mode", request: "\x1b[?25$p", response: "\x1b[?25;1$y" },
-    { name: "identity", request: "\x1b[c", response: "\x1b[?1;2c" },
+    { name: "identity", request: "\x1b[c", response: "\x1b[?62;4;9;22c" },
     { name: "window_size", request: "\x1b[18t", response: windowReply(snapshot, "text") },
     { name: "window_pixels", request: "\x1b[14t", response: windowReply(snapshot, "pixel") },
     { name: "cell_pixels", request: "\x1b[16t", response: windowReply(snapshot, "cell") },
@@ -305,7 +305,7 @@ function standardQueryExpectations(snapshot: E2ETerminalSnapshot): readonly { re
 
 function customQueryVectors(): readonly QueryVector[] {
   return [
-    { name: "da1_esc", hex: "1b5a", response: () => "\x1b[?1;2c" },
+    { name: "da1_esc", hex: "1b5a", response: () => "\x1b[?62;4;9;22c" },
     { name: "da2", hex: "1b5b3e63", response: () => "\x1b[>0;276;0c" },
     { name: "status", hex: "1b5b356e", response: () => "\x1b[0n" },
     { name: "cursor_private", hex: "1b5b3f366e", response: (snapshot) => cursorReply(snapshot, true) },

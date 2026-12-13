@@ -236,7 +236,7 @@ export const api = {
     `/api/browser-tabs/${encodeURIComponent(viewId)}/commands/${encodeURIComponent(commandId)}`,
     { method: "POST", body: JSON.stringify(ack) },
   ),
-  terminals: () => request<TerminalInfo[]>("/api/terminals"),
+  terminals: (signal?: AbortSignal) => request<TerminalInfo[]>("/api/terminals", { signal }),
   createTerminal: (terminal: CreateTerminalRequest) =>
     request<TerminalInfo>("/api/terminals", { method: "POST", body: JSON.stringify(terminal) }),
   renameTerminal: (id: string, terminal: RenameTerminalRequest) =>
@@ -305,7 +305,7 @@ export const api = {
     request<void>(`/api/terminals/${id}/processes/${encodeURIComponent(processId)}`, {
       method: "DELETE",
     }),
-  artifacts: () => request<ArtifactEntry[]>("/api/artifacts"),
+  artifacts: (signal?: AbortSignal) => request<ArtifactEntry[]>("/api/artifacts", { signal }),
   removeArtifact: (sessionId: string, artifactId: string) =>
     request<void>(`/api/artifacts/${sessionId}/${artifactId}`, { method: "DELETE" }),
   fileMetadata: (target: FileTarget) => request<FileEntry>(`/api/files/meta?${fileQuery(target)}`),

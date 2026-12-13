@@ -19,6 +19,11 @@ function storage(values: Record<string, string> = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("browser view identity", () => {
+  it("uses a random v4 view id even when HTTP disables randomUUID", () => {
+    vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => bytes.fill(255) });
+    expect(getBrowserViewId(storage())).toBe("ffffffff-ffff-4fff-bfff-ffffffffffff");
+  });
+
   it("persists one generated id in session storage", () => {
     const session = storage();
     vi.stubGlobal("crypto", { randomUUID: () => "view-one" });

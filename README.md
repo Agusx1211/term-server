@@ -97,6 +97,14 @@ On a phone, term-server keeps that pane layout but shows one terminal at a time.
 
 Closing a pane keeps the PTY running. The trash action kills it. A normal shell exit removes the terminal automatically.
 
+### Inline terminal images
+
+The live terminal displays Sixel, Kitty graphics sent as direct image data, and iTerm2 inline files such as `imgcat` output. This includes local image previews in Codex CLI. Kitty file-path transfers and shared memory are unavailable in the browser.
+
+After an update, reload the page and launch Codex in a new terminal. New terminals advertise Sixel in the primary device attributes and set `TERM_PROGRAM=term-server-kitty` for programs that detect Kitty graphics by name. `TERM` remains `xterm-256color`. In an existing shell, start `TERM_PROGRAM=term-server-kitty codex` to opt in without closing that shell.
+
+The viewer requires WebAssembly and limits each pane to a 24 MB image cache, about four million pixels per image, and 8 MiB per transfer. Images can be evicted or disappear when restoring a text snapshot. Keep the original file if you need it later.
+
 ### Virtual microphone and speaker
 
 On Linux, the session broker creates **Term Server Microphone** and **Term Server Speaker** through the current user's PulseAudio server or PipeWire PulseAudio compatibility service after a browser enables either audio route. The host needs `pactl`, `parec`, and the `module-pipe-source` and `module-pipe-sink` modules. Debian and Ubuntu desktop installations normally already have the modules; `pulseaudio-utils` provides both commands, while a minimal host also needs either PulseAudio or PipeWire's PulseAudio service. If the audio service, commands, or modules are missing, the Audio panel stays off and reports the exact setup failure without affecting terminals.
@@ -112,7 +120,9 @@ Serve term-server from a trusted HTTPS origin, then open it in your phone's brow
 - On iPhone or iPad, use Safari's **Share → Add to Home Screen** action.
 - On Android, use the browser menu's **Install app** or **Add to Home screen** action.
 
-The installed app launches as **`<hostname> Term Server`** in its own standalone window and respects the device safe areas. It loads the current interface from the daemon instead of keeping an offline app shell, so a server update cannot strand the installed app on an incompatible client. Upgrading from an older release clears that legacy app-shell cache automatically. Terminals, files, and authentication require a connection to the term-server daemon. A browser warning bypass for the generated self-signed certificate may not qualify as a trusted origin; use a trusted certificate or TLS-terminating reverse proxy when installing from another device.
+The installed app launches as **`<hostname> Term Server`** in its own standalone window and respects the device safe areas. It loads the interface from the daemon on startup. If a download fails, **Reload app** fetches a fresh copy. **Retry now** repeats a failed connection without clearing settings or signing out. When the browser blocks storage, changes to preferences last for the current page.
+
+Terminals, files, and authentication require a connection to the term-server daemon. A browser warning bypass for the generated self-signed certificate may not qualify as a trusted origin. Use a trusted certificate or TLS-terminating reverse proxy when installing from another device.
 
 Useful shortcuts:
 

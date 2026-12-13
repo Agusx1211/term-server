@@ -1,3 +1,4 @@
+import { preferences, tabStorage } from "./lib/browser-storage";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { lazy, Suspense } from "preact/compat";
 import {
@@ -172,10 +173,26 @@ import {
   TEMP_UPLOAD_DIRECTORY,
 } from "./lib/file-drop";
 
+function ModuleRecovery() {
+  return (
+    <div class="terminal-loading">
+      <div class="startup-recovery" role="alert">
+        <span>Couldn’t load this view. Check your connection and save any edits before reloading.</span>
+        <button class="button primary" onClick={() => location.reload()}>Reload app</button>
+      </div>
+    </div>
+  );
+}
+
 const TerminalPane = lazy(() =>
-  import("./components/TerminalPane").then((module) => ({ default: module.TerminalPane })),
+  import("./components/TerminalPane").then((module) => ({ default: module.TerminalPane }))
+    .catch(() => ({ default: ModuleRecovery })),
 );
-const ResourceDocuments = lazy(() => import("./components/ResourceWorkspace"));
+const ResourceDocuments = lazy(() =>
+  import("./components/ResourceWorkspace").catch(() => ({ default: ModuleRecovery })),
+);
+
+type WorkspaceState = "connecting" | "unavailable" | "signed-out" | "ready";
 
 const defaultConfig: ClientConfig = {
   scrollbackLines: 200_000,
@@ -282,14 +299,14 @@ function deliverCompletionNotification({
 }
 
 const initialTheme = (): ThemeName => {
-  const stored = localStorage.getItem("term-server:theme");
+  const stored = preferences.getItem("term-server:theme");
   if (stored === "dark" || stored === "light") return stored;
   return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 };
 
 const initialPanes = (): string[] => {
   try {
-    const value = JSON.parse(sessionStorage.getItem("term-server:panes") ?? "[]");
+    const value = JSON.parse(tabStorage.getItem("term-server:panes") ?? "[]");
     return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : [];
   } catch {
     return [];
@@ -298,7 +315,7 @@ const initialPanes = (): string[] => {
 
 const initialPaneLayout = (): PaneLayout | null => {
   try {
-    const stored = JSON.parse(sessionStorage.getItem("term-server:layout") ?? "null") as unknown;
+    const stored = JSON.parse(tabStorage.getItem("term-server:layout") ?? "null") as unknown;
     if (isPaneLayout(stored)) return stored;
   } catch {
     // Fall back to the previous flat pane state.
@@ -307,59 +324,59 @@ const initialPaneLayout = (): PaneLayout | null => {
 };
 
 const initialNotificationMode = () => parseNotificationMode(
-  localStorage.getItem(NOTIFICATION_MODE_STORAGE_KEY),
-  localStorage.getItem(LEGACY_NOTIFICATIONS_STORAGE_KEY),
+  preferences.getItem(NOTIFICATION_MODE_STORAGE_KEY),
+  preferences.getItem(LEGACY_NOTIFICATIONS_STORAGE_KEY),
 );
 
 const initialNotificationPosition = () => parseNotificationPosition(
-  localStorage.getItem(NOTIFICATION_POSITION_STORAGE_KEY),
+  preferences.getItem(NOTIFICATION_POSITION_STORAGE_KEY),
 );
 
 const initialNotificationDuration = () => parseNotificationDuration(
-  localStorage.getItem(NOTIFICATION_DURATION_STORAGE_KEY),
+  preferences.getItem(NOTIFICATION_DURATION_STORAGE_KEY),
 );
 
 const initialTileNewTerminals = () =>
-  localStorage.getItem(TILE_NEW_TERMINALS_STORAGE_KEY) === "true";
+  preferences.getItem(TILE_NEW_TERMINALS_STORAGE_KEY) === "true";
 
 const initialConfirmTerminalKills = () =>
-  parseConfirmTerminalKills(localStorage.getItem(CONFIRM_TERMINAL_KILLS_STORAGE_KEY));
+  parseConfirmTerminalKills(preferences.getItem(CONFIRM_TERMINAL_KILLS_STORAGE_KEY));
 
 const initialTerminalFontSize = () =>
-  parseTerminalFontSize(localStorage.getItem(TERMINAL_FONT_SIZE_STORAGE_KEY));
+  parseTerminalFontSize(preferences.getItem(TERMINAL_FONT_SIZE_STORAGE_KEY));
 
 const initialTerminalPreviewSettings = () =>
   parseTerminalPreviewSettings(
-    localStorage.getItem(TERMINAL_PREVIEW_SETTINGS_STORAGE_KEY),
-    localStorage.getItem(TERMINAL_PREVIEW_MODE_STORAGE_KEY),
+    preferences.getItem(TERMINAL_PREVIEW_SETTINGS_STORAGE_KEY),
+    preferences.getItem(TERMINAL_PREVIEW_MODE_STORAGE_KEY),
   );
 
 const initialCachedTerminals = () =>
-  parseCachedTerminals(localStorage.getItem(CACHED_TERMINALS_STORAGE_KEY));
+  parseCachedTerminals(preferences.getItem(CACHED_TERMINALS_STORAGE_KEY));
 
 const initialTerminalScrollback = () =>
-  parseTerminalScrollback(localStorage.getItem(TERMINAL_SCROLLBACK_STORAGE_KEY));
+  parseTerminalScrollback(preferences.getItem(TERMINAL_SCROLLBACK_STORAGE_KEY));
 
 const initialViewedAgentRevisions = () =>
-  parseViewedAgentRevisions(localStorage.getItem(VIEWED_AGENT_REVISIONS_STORAGE_KEY));
+  parseViewedAgentRevisions(preferences.getItem(VIEWED_AGENT_REVISIONS_STORAGE_KEY));
 
 const initialViewedCommandCompletions = () =>
   parseViewedCommandCompletions(
-    localStorage.getItem(VIEWED_COMMAND_COMPLETIONS_STORAGE_KEY),
+    preferences.getItem(VIEWED_COMMAND_COMPLETIONS_STORAGE_KEY),
   );
 
 export function App() {
   useEffect(() => {
     installE2EDiagnostics();
   }, []);
-  const [authenticated, setAuthenticated] = useState<boolean | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceState>("connecting");
+  const authenticated = workspace === "ready";
   const browserViewIdRef = useRef<string>();
   const [browserPresence, setBrowserPresence] = useState(() => ({
     focused: typeof document !== "undefined" && document.hasFocus(),
     visible: typeof document !== "undefined" && document.visibilityState === "visible",
   }));
   const authGeneration = useRef(0);
-  const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
   const [terminals, setTerminals] = useState<TerminalInfo[]>([]);
   const [config, setConfig] = useState(defaultConfig);
   const virtualAudio = useVirtualAudioController(
@@ -458,7 +475,7 @@ export function App() {
     authControllers.current.clear();
     browserHeartbeatRef.current = undefined;
     agentIntegrationsRequested.current = false;
-    setAuthenticated(false);
+    setWorkspace("signed-out");
   };
   const editorGridRef = useRef<HTMLElement>(null);
   const workbenchRef = useRef<HTMLDivElement>(null);
@@ -649,7 +666,7 @@ export function App() {
 
   const updateTerminalFontSize = (value: number) => {
     const next = clampTerminalFontSize(value);
-    localStorage.setItem(TERMINAL_FONT_SIZE_STORAGE_KEY, String(next));
+    preferences.setItem(TERMINAL_FONT_SIZE_STORAGE_KEY, String(next));
     setTerminalFontSize(next);
   };
 
@@ -765,22 +782,32 @@ export function App() {
       }
     }));
     if (!failed) {
-      localStorage.removeItem(VIEWED_AGENT_REVISIONS_STORAGE_KEY);
-      localStorage.removeItem(VIEWED_COMMAND_COMPLETIONS_STORAGE_KEY);
+      preferences.removeItem(VIEWED_AGENT_REVISIONS_STORAGE_KEY);
+      preferences.removeItem(VIEWED_COMMAND_COMPLETIONS_STORAGE_KEY);
       legacyViewedAgentRevisions.current = {};
       legacyViewedCommandCompletions.current = {};
     }
     return migrated;
   };
 
-  const loadWorkspace = async () => {
+  const loadWorkspace = async (checkSession = true) => {
     const generation = ++authGeneration.current;
+    for (const pending of authControllers.current) pending.abort();
+    setWorkspace("connecting");
     const controller = trackAuthRequest();
     try {
+      if (checkSession) {
+        const session = await api.session(controller.signal);
+        if (generation !== authGeneration.current) return;
+        if (!session.authenticated) {
+          invalidateAuthentication();
+          return;
+        }
+      }
       const [nextConfig, nextTerminals, artifacts] = await Promise.all([
         api.config({ agentIntegrations: "lazy", signal: controller.signal }),
-        api.terminals(),
-        api.artifacts(),
+        api.terminals(controller.signal),
+        api.artifacts(controller.signal),
       ]);
       if (generation !== authGeneration.current) return;
       const workspaceTerminals = await migrateLegacyActivityViews(nextTerminals);
@@ -796,7 +823,6 @@ export function App() {
           : null,
       });
       setTerminals(workspaceTerminals);
-      setWorkspaceLoaded(true);
       setLayout((current) => {
         const available = new Set(workspaceTerminals.map((terminal) => terminal.id));
         const kept = pruneLayout(current, available);
@@ -808,36 +834,41 @@ export function App() {
           : workspaceTerminals[0]?.id,
       );
       syncArtifacts(artifacts, focusedSession, workspaceTerminals);
-      if (generation === authGeneration.current) setAuthenticated(true);
+      setWorkspace("ready");
     } catch (error) {
       if (generation !== authGeneration.current) return;
       if (error instanceof ApiError && error.status === 401) invalidateAuthentication();
-      else showNotice(error instanceof Error ? error.message : "Unable to load workspace");
+      else setWorkspace("unavailable");
     } finally {
+      controller.abort();
       releaseAuthRequest(controller);
     }
   };
 
   useEffect(() => {
-    const generation = authGeneration.current;
-    const controller = trackAuthRequest();
-    void api
-      .session(controller.signal)
-      .then(({ authenticated: active }) => {
-        if (generation !== authGeneration.current) return;
-        setAuthenticated(active);
-        if (active) void loadWorkspace();
-      })
-      .catch((error) => {
-        if (generation === authGeneration.current && !(error instanceof DOMException && error.name === "AbortError")) {
-          invalidateAuthentication();
-        }
-      });
+    void loadWorkspace();
     return () => {
-      controller.abort();
-      releaseAuthRequest(controller);
+      authGeneration.current += 1;
+      for (const pending of authControllers.current) pending.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (workspace !== "unavailable") return;
+    const retry = () => {
+      if (!document.hidden && navigator.onLine) void loadWorkspace();
+    };
+    const timer = window.setTimeout(retry, 5000);
+    window.addEventListener("online", retry);
+    window.addEventListener("pageshow", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", retry);
+      window.removeEventListener("pageshow", retry);
+      document.removeEventListener("visibilitychange", retry);
+    };
+  }, [workspace]);
   useEffect(() => {
     const updatePresence = () => {
       setBrowserPresence({
@@ -893,7 +924,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("term-server:theme", theme);
+    preferences.setItem("term-server:theme", theme);
   }, [theme]);
 
   useEffect(() => {
@@ -901,19 +932,19 @@ export function App() {
   }, [terminals]);
 
   useEffect(() => {
-    localStorage.setItem(NOTIFICATION_MODE_STORAGE_KEY, notificationMode);
-    localStorage.setItem(
+    preferences.setItem(NOTIFICATION_MODE_STORAGE_KEY, notificationMode);
+    preferences.setItem(
       LEGACY_NOTIFICATIONS_STORAGE_KEY,
       String(includesSystemNotifications(notificationMode)),
     );
   }, [notificationMode]);
 
   useEffect(() => {
-    localStorage.setItem(NOTIFICATION_POSITION_STORAGE_KEY, notificationPosition);
+    preferences.setItem(NOTIFICATION_POSITION_STORAGE_KEY, notificationPosition);
   }, [notificationPosition]);
 
   useEffect(() => {
-    localStorage.setItem(NOTIFICATION_DURATION_STORAGE_KEY, String(notificationDuration));
+    preferences.setItem(NOTIFICATION_DURATION_STORAGE_KEY, String(notificationDuration));
   }, [notificationDuration]);
 
   useEffect(() => {
@@ -931,8 +962,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    sessionStorage.setItem("term-server:panes", JSON.stringify(paneIds));
-    sessionStorage.setItem("term-server:layout", JSON.stringify(layout));
+    tabStorage.setItem("term-server:panes", JSON.stringify(paneIds));
+    tabStorage.setItem("term-server:layout", JSON.stringify(layout));
   }, [paneIds, layout]);
 
   useEffect(() => {
@@ -979,7 +1010,6 @@ export function App() {
       deliveredAgentEvents.current.clear();
       return;
     }
-    if (!workspaceLoaded) return;
     if (!agentEventsInitialized.current) {
       for (const terminal of terminals) {
         const notification = agentNotificationEvent(terminal.agent);
@@ -1052,7 +1082,7 @@ export function App() {
         deliver(terminal.id, event);
       }
     }
-  }, [authenticated, workspaceLoaded, terminals, config.fili.summariesEnabled]);
+  }, [authenticated, terminals, config.fili.summariesEnabled]);
 
   useEffect(() => {
     if (!authenticated) {
@@ -1060,7 +1090,6 @@ export function App() {
       deliveredCommandEvents.current.clear();
       return;
     }
-    if (!workspaceLoaded) return;
     if (!commandEventsInitialized.current) {
       for (const terminal of terminals) {
         const event = commandCompletionEvent(terminal.command);
@@ -1097,7 +1126,7 @@ export function App() {
       if (event == null || deliveredCommandEvents.current.get(terminal.id) === event) continue;
       deliver(terminal.id, event);
     }
-  }, [authenticated, workspaceLoaded, terminals]);
+  }, [authenticated, terminals]);
 
   useEffect(() => () => {
     for (const pending of pendingAgentNotifications.current.values()) clearTimeout(pending.timer);
@@ -1777,17 +1806,17 @@ export function App() {
 
   const updateTileNewTerminals = (enabled: boolean) => {
     setTileNewTerminals(enabled);
-    localStorage.setItem(TILE_NEW_TERMINALS_STORAGE_KEY, String(enabled));
+    preferences.setItem(TILE_NEW_TERMINALS_STORAGE_KEY, String(enabled));
   };
 
   const updateConfirmTerminalKills = (enabled: boolean) => {
     setConfirmTerminalKills(enabled);
-    localStorage.setItem(CONFIRM_TERMINAL_KILLS_STORAGE_KEY, String(enabled));
+    preferences.setItem(CONFIRM_TERMINAL_KILLS_STORAGE_KEY, String(enabled));
   };
 
   const updateTerminalPreviewSettings = (settings: TerminalPreviewSettings) => {
     setTerminalPreviewSettings(settings);
-    localStorage.setItem(TERMINAL_PREVIEW_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    preferences.setItem(TERMINAL_PREVIEW_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
   };
 
   // `undefined` clears the override and hands the choice back to the server,
@@ -1795,14 +1824,14 @@ export function App() {
   // deployment can change its default and this browser should follow it.
   const updateCachedTerminals = (limit: number | undefined) => {
     setCachedTerminalsOverride(limit);
-    if (limit === undefined) localStorage.removeItem(CACHED_TERMINALS_STORAGE_KEY);
-    else localStorage.setItem(CACHED_TERMINALS_STORAGE_KEY, String(limit));
+    if (limit === undefined) preferences.removeItem(CACHED_TERMINALS_STORAGE_KEY);
+    else preferences.setItem(CACHED_TERMINALS_STORAGE_KEY, String(limit));
   };
   const updateScrollbackLines = (lines: number | undefined) => {
     const next = lines === undefined ? undefined : resolveTerminalScrollback(lines, config.scrollbackLines);
     setScrollbackLinesOverride(next);
-    if (next === undefined) localStorage.removeItem(TERMINAL_SCROLLBACK_STORAGE_KEY);
-    else localStorage.setItem(TERMINAL_SCROLLBACK_STORAGE_KEY, String(next));
+    if (next === undefined) preferences.removeItem(TERMINAL_SCROLLBACK_STORAGE_KEY);
+    else preferences.setItem(TERMINAL_SCROLLBACK_STORAGE_KEY, String(next));
   };
 
   const waitForServer = async (ready: (nextConfig: ClientConfig) => boolean) => {
@@ -1998,7 +2027,6 @@ export function App() {
     try {
       await api.logout();
     } finally {
-      setWorkspaceLoaded(false);
       setConfig(defaultConfig);
       setTerminals([]);
       setTerminalStreamIssues(new Map());
@@ -2018,15 +2046,20 @@ export function App() {
     }
   };
 
-  if (authenticated === null) {
+  if (workspace === "connecting" || workspace === "unavailable") {
     return (
       <main class="loading-screen">
-        <TermServerLogo class="brand-mark" />
-        <span>Starting term-server…</span>
+        <div class="startup-recovery">
+          <TermServerLogo class="brand-mark" />
+          <span role="status">{workspace === "connecting"
+            ? "Connecting to term-server…"
+            : "Can’t reach the workspace. Retrying when connected…"}</span>
+          <button class="button primary" onClick={() => void loadWorkspace()}>Retry now</button>
+        </div>
       </main>
     );
   }
-  if (!authenticated) return <Login onAuthenticated={() => void loadWorkspace()} />;
+  if (!authenticated) return <Login onAuthenticated={() => void loadWorkspace(false)} />;
 
   const recoveringStreams = [...terminalStreamIssues].filter(([, issue]) => issue.kind === "recovering");
   const reconnectingStreams = [...terminalStreamIssues].filter(([, issue]) => issue.kind === "reconnecting");

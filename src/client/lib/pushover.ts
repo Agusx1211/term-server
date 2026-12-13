@@ -1,3 +1,4 @@
+import { preferences } from "./browser-storage";
 import type { AgentInfo, PushoverMode, TerminalInfo } from "../../shared/types";
 
 const BELLS_STORAGE_KEY = "term-server:pushover-bells";
@@ -15,12 +16,7 @@ let parsedBells: ReadonlyMap<string, boolean> = EMPTY_BELLS;
  * stored string and only the cheap `getItem` runs per row.
  */
 function pushoverBells(): ReadonlyMap<string, boolean> {
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(BELLS_STORAGE_KEY);
-  } catch {
-    return EMPTY_BELLS;
-  }
+  const raw = preferences.getItem(BELLS_STORAGE_KEY);
   if (raw === parsedRaw) return parsedBells;
   parsedRaw = raw;
   try {
@@ -39,7 +35,7 @@ export function loadPushoverBells(): Map<string, boolean> {
 }
 
 function savePushoverBells(bells: Map<string, boolean>): void {
-  localStorage.setItem(BELLS_STORAGE_KEY, JSON.stringify(Object.fromEntries(bells)));
+  preferences.setItem(BELLS_STORAGE_KEY, JSON.stringify(Object.fromEntries(bells)));
 }
 
 /**
