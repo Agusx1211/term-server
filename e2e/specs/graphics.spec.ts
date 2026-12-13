@@ -2,7 +2,41 @@ import { Buffer } from "node:buffer";
 import { expect, test } from "../fixtures/test.js";
 import { LoginPage } from "../pages/login-page.js";
 import { WorkbenchPage } from "../pages/workbench-page.js";
-import { expectTerminalSynchronized } from "../assertions/terminal-state.js";
+import { expectTerminalSynchronized, waitForFontSettledViewport } from "../assertions/terminal-state.js";
+import { expectTerminalNonBlank } from "../assertions/terminal-pixels.js";
+
+test.describe("High-DPI phone display", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    isMobile: async ({ browserName }, use) => use(browserName !== "firefox"),
+    deviceScaleFactor: 2,
+    hasTouch: true,
+  });
+
+  test("text at the top stays visible across keyboard resizes @pr @nightly", async ({ page, baseURL }, testInfo) => {
+    await page.goto(baseURL);
+    await new LoginPage(page).login();
+    const workbench = new WorkbenchPage(page);
+    await workbench.createTerminal();
+    const id = await page.locator(".pane-slot").first().getAttribute("data-terminal-id");
+    if (!id) throw new Error("Missing test terminal");
+    const pane = workbench.terminal(id);
+    await expectTerminalSynchronized(page, id);
+    await waitForFontSettledViewport(page, id);
+    for (const height of [844, 500, 844]) {
+      await page.setViewportSize({ width: 390, height });
+      await expect.poll(() => pane.xtermHost.evaluate((el) => el.clientHeight)).toBeLessThan(height);
+      await expect.poll(() => pane.xtermHost.evaluate((el) => el.clientHeight)).toBeGreaterThan(height - 200);
+      const marker = `PHONE TEXT AT THE TOP ${height}`;
+      const bytes = Buffer.from(`\x1b[2J\x1b[H${marker}\r\n${marker}`).toString("hex");
+      await pane.sendInput(`BYTES top ${bytes}`, true);
+      await expect.poll(async () => (await pane.snapshot())?.xterm.text).toContain(marker);
+      await expect(async () => {
+        await expectTerminalNonBlank(page, pane.xtermHost, { testInfo });
+      }).toPass({ timeout: 5000 });
+    }
+  });
+});
 
 test("a policy blocking WebAssembly leaves text terminals usable @pr @nightly", async ({ page, baseURL }) => {
   await page.addInitScript(() => Object.defineProperty(window, "WebAssembly", { value: undefined }));

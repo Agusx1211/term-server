@@ -620,25 +620,25 @@ export function TerminalPane({
     // Renderer state for debug recording. xterm does not expose the active
     // renderer, so we track whether WebGL loaded and capture the rendered
     // output (buffer model + canvas) ourselves while a recording is active.
-    let rendererKind: "webgl" | "canvas" | "dom" = "canvas";
+    type FallbackReason = "context-loss" | "pixel-mismatch" | "load-failed";
+    let renderer: "loading" | "webgl" | FallbackReason = "loading";
     let reportedViewport = "";
-    let webglLoaded = false;
-    let webglContextLost = false;
     let webglAddon: { dispose(): void } | undefined;
-    let removeWebglContextLossListener: (() => void) | undefined;
+    let removeWebglObservers: (() => void) | undefined;
     let unregisterContextLossControl: (() => void) | undefined;
     const RENDER_SAMPLE_MS = 250;
     const SCREENSHOT_SAMPLE_MS = 1000;
     let lastRenderSample = 0;
     let lastScreenshotSample = 0;
     const recordRenderer = (): void => {
+      const rendererKind = renderer === "webgl" ? "webgl" : "canvas";
       diagnosticsHandle?.update({ renderer: rendererKind });
       if (!isDebugRecordingActive()) return;
       recordDebugEvent(terminal.id, {
         type: "renderer",
         renderer: rendererKind,
-        webglLoaded,
-        contextLost: webglContextLost,
+        webglLoaded: renderer === "webgl",
+        contextLost: renderer === "context-loss",
         dpr: window.devicePixelRatio || 1,
       });
     };
@@ -720,22 +720,22 @@ export function TerminalPane({
       term.refresh(0, term.rows - 1);
       resyncScrollArea();
     };
-    const fallbackFromWebgl = (): void => {
-      if (disposed || webglContextLost) return;
+    const fallbackFromWebgl = (reason: FallbackReason): void => {
+      if (disposed || (renderer !== "loading" && renderer !== "webgl")) return;
       // Mark the transition before disposing. xterm's addon cleanup removes
       // its restoration listener, so a restored context can never revive the
       // renderer or dispose resources that now belong to the fallback.
-      webglContextLost = true;
-      removeWebglContextLossListener?.();
-      removeWebglContextLossListener = undefined;
+      renderer = reason;
+      removeWebglObservers?.();
+      removeWebglObservers = undefined;
       unregisterContextLossControl?.();
       unregisterContextLossControl = undefined;
       webglAddon?.dispose();
       webglAddon = undefined;
-      rendererKind = "canvas";
-      webglLoaded = false;
-      diagnosticsHandle?.rendererContextLost();
+      if (reason === "context-loss") diagnosticsHandle?.rendererContextLost();
+      else diagnosticsHandle?.rendererFallback(reason);
       recordRenderer();
+      if (reason === "load-failed") return;
       term.refresh(0, term.rows - 1);
       resyncScrollArea();
       reportedViewport = "";
@@ -744,58 +744,54 @@ export function TerminalPane({
     void (diagnosticsHandle?.beforeRendererLoad() ?? Promise.resolve())
       .then(() => import("@xterm/addon-webgl"))
       .then(({ WebglAddon }) => {
-        if (disposed || webglContextLost) return;
-        try {
-          const webgl = new WebglAddon();
-          webglAddon = webgl;
-          webgl.onContextLoss(fallbackFromWebgl);
-          unregisterContextLossControl = diagnosticsHandle?.registerContextLossControl(() => {
-            const canvases = term.element?.querySelectorAll<HTMLCanvasElement>("canvas") ?? [];
-            for (const canvas of canvases) {
-              const context = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
-              const extension = context?.getExtension("WEBGL_lose_context");
-              if (extension) {
-                extension.loseContext();
-                return;
-              }
+        if (disposed || renderer !== "loading") return;
+        const webgl = new WebglAddon();
+        webglAddon = webgl;
+        const onContextLoss = (): void => fallbackFromWebgl("context-loss");
+        webgl.onContextLoss(onContextLoss);
+        unregisterContextLossControl = diagnosticsHandle?.registerContextLossControl(() => {
+          const canvases = term.element?.querySelectorAll<HTMLCanvasElement>("canvas") ?? [];
+          for (const canvas of canvases) {
+            const context = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+            const extension = context?.getExtension("WEBGL_lose_context");
+            if (extension) {
+              extension.loseContext();
+              return;
             }
-            throw new Error("WEBGL_lose_context is unavailable for the active WebGL canvas");
-          });
-          term.loadAddon(webgl);
-          const webglCanvas = term.element?.querySelector<HTMLCanvasElement>(
-            ".xterm-screen canvas:not(.xterm-link-layer)",
-          );
-          if (webglCanvas) {
-            const onContextLoss = (): void => fallbackFromWebgl();
-            webglCanvas.addEventListener("webglcontextlost", onContextLoss);
-            removeWebglContextLossListener = () => {
-              webglCanvas.removeEventListener("webglcontextlost", onContextLoss);
-            };
           }
-          rendererKind = "webgl";
-          webglLoaded = true;
-          diagnosticsHandle?.rendererLoaded("webgl");
-          resyncScrollArea();
-          reportTerminalViewport.current?.();
-          recordRenderer();
-        } catch {
-          removeWebglContextLossListener?.();
-          removeWebglContextLossListener = undefined;
-          webglAddon?.dispose();
-          webglAddon = undefined;
-          unregisterContextLossControl?.();
-          unregisterContextLossControl = undefined;
-          // xterm's built-in renderer is the compatibility fallback.
-          diagnosticsHandle?.rendererFallback("load-failed");
-          recordRenderer();
+          throw new Error("WEBGL_lose_context is unavailable for the active WebGL canvas");
+        });
+        term.loadAddon(webgl);
+        const webglCanvas = term.element?.querySelector<HTMLCanvasElement>(
+          ".xterm-screen canvas:not(.xterm-link-layer):not([class*='xterm-image-layer'])",
+        );
+        if (webglCanvas) {
+          webglCanvas.addEventListener("webglcontextlost", onContextLoss);
+          // Some mobile browsers report CSS pixels in devicePixelContentBoxSize.
+          // xterm then shrinks the backing buffer while still drawing at full
+          // device resolution, clipping entire rows. Allow fractional rounding.
+          const sizeObserver = new MutationObserver(() => {
+            const dpr = window.devicePixelRatio || 1;
+            const width = parseFloat(webglCanvas.style.width) * dpr;
+            const height = parseFloat(webglCanvas.style.height) * dpr;
+            if (width > 0 && height > 0 && (
+              Math.abs(width - webglCanvas.width) > Math.max(2, dpr)
+              || Math.abs(height - webglCanvas.height) > Math.max(2, dpr)
+            )) fallbackFromWebgl("pixel-mismatch");
+          });
+          sizeObserver.observe(webglCanvas, { attributeFilter: ["width", "height"] });
+          removeWebglObservers = () => {
+            sizeObserver.disconnect();
+            webglCanvas.removeEventListener("webglcontextlost", onContextLoss);
+          };
         }
+        renderer = "webgl";
+        diagnosticsHandle?.rendererLoaded("webgl");
+        resyncScrollArea();
+        reportTerminalViewport.current?.();
+        recordRenderer();
       })
-      .catch(() => {
-        if (!disposed) {
-          diagnosticsHandle?.rendererFallback("load-failed");
-          recordRenderer();
-        }
-      });
+      .catch(() => fallbackFromWebgl("load-failed"));
 
     const send = (message: ClientTerminalMessage) => {
       if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
@@ -1891,8 +1887,8 @@ export function TerminalPane({
     if (isDebugRecordingActive()) startCapture();
 
     return () => {
-      removeWebglContextLossListener?.();
-      removeWebglContextLossListener = undefined;
+      removeWebglObservers?.();
+      removeWebglObservers = undefined;
       webglAddon = undefined;
       unregisterContextLossControl?.();
       unregisterContextLossControl = undefined;
