@@ -312,8 +312,7 @@ test("R-04 Page visibility hidden and visible @p1 @pr @nightly @lifecycle @visib
     if (viewport) await pageB.setViewportSize(viewport);
     await pageB.goto(baseURL);
     const workbenchB = new WorkbenchPage(pageB);
-    if (await pageB.locator(".workbench").isVisible()) await workbenchB.expectVisible();
-    else await new LoginPage(pageB).login();
+    // Both tabs share the session cookie. The session check may still be in flight.
     await workbenchB.expectVisible();
     const paneB = await workbenchB.openTerminal({ id: terminalId, name: terminalName });
     await paneB.expectVisible();
