@@ -1,5 +1,6 @@
 /** How often a pane checks that its stream is still alive. */
 export const TERMINAL_KEEPALIVE_INTERVAL_MS = 15_000;
+export const TERMINAL_CONNECT_TIMEOUT_MS = 30_000;
 
 /**
  * How long an unanswered ping may stand before the connection is treated as
@@ -49,6 +50,7 @@ export interface TerminalKeepaliveState {
   readonly exited: boolean;
   /** `WebSocket.readyState`, or `undefined` when the pane holds no socket. */
   readonly readyState: number | undefined;
+  readonly connectingSince: number;
   /** Consecutive previous ticks that saw a closed socket. */
   readonly deadSocketTicks: number;
   /** `document.hidden`: a throttled tab parses slowly by design. */
@@ -67,6 +69,7 @@ export interface TerminalKeepaliveDecision {
   readonly deadSocketTicks: number;
 }
 
+const WEBSOCKET_CONNECTING = 0;
 const WEBSOCKET_OPEN = 1;
 const WEBSOCKET_CLOSING = 2;
 const WEBSOCKET_CLOSED = 3;
@@ -75,6 +78,10 @@ const WEBSOCKET_CLOSED = 3;
 export function terminalKeepaliveAction(state: TerminalKeepaliveState): TerminalKeepaliveDecision {
   if (state.readyState === undefined) return { action: "idle", deadSocketTicks: 0 };
   if (state.exited) return { action: "release", deadSocketTicks: 0 };
+  if (state.readyState === WEBSOCKET_CONNECTING && !state.hidden && state.visible
+    && state.now - state.connectingSince >= TERMINAL_CONNECT_TIMEOUT_MS) {
+    return { action: "timeout", deadSocketTicks: 0 };
+  }
   if (state.readyState === WEBSOCKET_CLOSING || state.readyState === WEBSOCKET_CLOSED) {
     const deadSocketTicks = state.deadSocketTicks + 1;
     if (deadSocketTicks < TERMINAL_KEEPALIVE_DEAD_SOCKET_TICKS) {

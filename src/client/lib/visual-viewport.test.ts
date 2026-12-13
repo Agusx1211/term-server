@@ -9,6 +9,30 @@ class FakeVisualViewport extends EventTarget {
 }
 
 describe("visual viewport sizing", () => {
+  it("ignores zero-sized background samples and remeasures on the first frame back", () => {
+    const properties = new Map<string, string>();
+    const root = {
+      style: { setProperty: (key: string, value: string) => properties.set(key, value) },
+    } as unknown as HTMLElement;
+    const viewport = new FakeVisualViewport();
+    const view = new EventTarget() as Window & typeof globalThis;
+    let nextFrame: () => void = () => {};
+    Object.assign(view, {
+      visualViewport: viewport,
+      requestAnimationFrame: (fn: () => void) => { nextFrame = fn; return 1; },
+      cancelAnimationFrame: () => {},
+    });
+    const dispose = installVisualViewportCssVars(root, view);
+    viewport.height = 0;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(properties.get("--visual-viewport-height")).toBe("664px");
+    view.dispatchEvent(new Event("pageshow"));
+    viewport.height = 822;
+    nextFrame();
+    expect(properties.get("--visual-viewport-height")).toBe("822px");
+    dispose();
+  });
+
   it("keeps CSS viewport variables in sync and removes listeners on cleanup", () => {
     const properties = new Map<string, string>();
     const root = {

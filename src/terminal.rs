@@ -4204,7 +4204,9 @@ fn configure_terminal_environment(command: &mut CommandBuilder) {
     command.env("COLORTERM", "truecolor");
     command.env("CLICOLOR", "1");
     command.env_remove("NO_COLOR");
-    command.env("TERM_PROGRAM", "term-server");
+    // Codex detects Kitty graphics by substring in TERM_PROGRAM. Keep TERM
+    // usable on machines that have only the standard xterm terminfo entry.
+    command.env("TERM_PROGRAM", "term-server-kitty");
     command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
     command.env("TERM_SERVER_ARTIFACTS_DIR", artifacts::root_directory());
 }
@@ -5284,6 +5286,10 @@ mod tests {
         configure_terminal_environment(&mut command);
 
         assert_eq!(command.get_env("TERM"), Some(OsStr::new("xterm-256color")));
+        assert_eq!(
+            command.get_env("TERM_PROGRAM"),
+            Some(OsStr::new("term-server-kitty"))
+        );
         assert_eq!(command.get_env("COLORTERM"), Some(OsStr::new("truecolor")));
         assert_eq!(command.get_env("CLICOLOR"), Some(OsStr::new("1")));
         assert_eq!(command.get_env("NO_COLOR"), None);

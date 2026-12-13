@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.0 - 2026-12-13
+
+- **Inline terminal images.** View Sixel graphics, Kitty direct uploads (including Codex image previews) and iTerm2 inline images. Each pane limits image size and cache usage. Text terminals remain usable when WebAssembly is disabled.
+- **Installed app recovery.** The app now fetches fresh startup files after updates, retries a missing entry bundle once, and offers a reload link if it still cannot start. A temporary network error no longer sends you back to the password screen. Blocked or full browser storage falls back to in-memory settings.
+- **Mobile terminals.** Fixed blank or cropped output when a high-DPI screen reports the wrong WebGL drawing size. Returning to the app rechecks the viewport and terminal connection. A silent socket can reconnect without waiting for the old network to acknowledge the close.
+- **Maintenance.** Updated browser build and test dependencies and fixed browser tab identification on plain HTTP. The browser policy allows WebAssembly for local image decoding and blob URLs for images.
+- **Upgrade.** Automatic installation needs no data migration or broker restart. Reload the page and open a new terminal for graphics detection. Its `TERM_PROGRAM` is now `term-server-kitty`. Existing shells keep their environment and running sessions stay open. Old image pixels can be lost when a pane is rebuilt from a text snapshot.
+
 ## 0.25.1 - 2026-11-19
 
 - Markdown comments appear beside the passages they refer to. Select text to start a comment, or select a highlighted passage to see its feedback. On narrow screens, comments open in a bottom sheet.

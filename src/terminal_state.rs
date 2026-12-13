@@ -1405,6 +1405,9 @@ fn sgr_resets(parameters: &[u8]) -> bool {
     false
 }
 
+// Keep DA1 in sync with xterm's image addon (VT220, Sixel, charsets, color).
+const PRIMARY_DEVICE_ATTRIBUTES: &[u8] = b"\x1b[?62;4;9;22c";
+
 fn terminal_query_response(
     sequence: &[u8],
     screen: &vt100::Screen,
@@ -1414,7 +1417,7 @@ fn terminal_query_response(
     pixel_height: u16,
 ) -> Option<Vec<u8>> {
     if sequence == b"\x1bZ" {
-        return Some(b"\x1b[?1;2c".to_vec());
+        return Some(PRIMARY_DEVICE_ATTRIBUTES.to_vec());
     }
     let (parameters, intermediates, final_byte) = csi_parts(sequence)?;
     if intermediates == b"$" && final_byte == b'p' {
@@ -1446,7 +1449,7 @@ fn terminal_query_response(
         (b">", b'q') => {
             Some(format!("\x1bP>|term-server({})\x1b\\", env!("CARGO_PKG_VERSION")).into_bytes())
         }
-        (b"" | b"0", b'c') => Some(b"\x1b[?1;2c".to_vec()),
+        (b"" | b"0", b'c') => Some(PRIMARY_DEVICE_ATTRIBUTES.to_vec()),
         (b">" | b">0", b'c') => Some(b"\x1b[>0;276;0c".to_vec()),
         (b"5", b'n') => Some(b"\x1b[0n".to_vec()),
         (b"6", b'n') | (b"?6", b'n') => {
@@ -2989,9 +2992,9 @@ mod tests {
     #[test]
     fn terminal_queries_are_answered_once_at_their_exact_boundary() {
         let cases: &[(&[u8], &[u8])] = &[
-            (b"\x1bZ", b"\x1b[?1;2c"),
-            (b"\x1b[c", b"\x1b[?1;2c"),
-            (b"\x1b[0c", b"\x1b[?1;2c"),
+            (b"\x1bZ", b"\x1b[?62;4;9;22c"),
+            (b"\x1b[c", b"\x1b[?62;4;9;22c"),
+            (b"\x1b[0c", b"\x1b[?62;4;9;22c"),
             (b"\x1b[>c", b"\x1b[>0;276;0c"),
             (b"\x1b[>0c", b"\x1b[>0;276;0c"),
             (b"\x1b[5n", b"\x1b[0n"),

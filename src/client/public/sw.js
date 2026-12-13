@@ -1,7 +1,7 @@
 const LEGACY_CACHE_PREFIX = "workbox-precache";
 
-self.addEventListener("install", () => {
-  self.skipWaiting();
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
@@ -9,9 +9,11 @@ self.addEventListener("activate", (event) => {
 });
 
 async function cleanUpLegacyWorker() {
-  const cacheNames = await caches.keys();
+  // Storage may have been evicted or denied. Always let the new worker take
+  // over, and leave navigations to the browser even when this worker sleeps.
+  const cacheNames = await Promise.resolve().then(() => caches.keys()).catch(() => []);
   const legacyCaches = cacheNames.filter((name) => name.startsWith(LEGACY_CACHE_PREFIX));
-  await Promise.all(legacyCaches.map((name) => caches.delete(name)));
+  await Promise.allSettled(legacyCaches.map((name) => caches.delete(name)));
   await self.clients.claim();
 
   if (!legacyCaches.length) return;
@@ -22,9 +24,3 @@ async function cleanUpLegacyWorker() {
     });
   }
 }
-
-self.addEventListener("fetch", (event) => {
-  if (event.request.mode === "navigate") {
-    event.respondWith(fetch(event.request));
-  }
-});

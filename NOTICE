@@ -51,3 +51,10 @@ Copyright (c) 2014 Ryan L McIntyre and the respective icon-set contributors.
 Nerd Fonts is licensed under the MIT License. A copy ships in
 licenses/NERD-FONTS.txt. The bundled glyph sources and their individual licenses
 and upstream projects are recorded in licenses/NERD-FONTS-SYMBOLS.md.
+
+--------------------------------------------------------------------------------
+xterm.js image addon
+--------------------------------------------------------------------------------
+
+The browser client includes @xterm/addon-image from the xterm.js project.
+The MIT license and copyright notice are in licenses/XTERM-IMAGE.txt.

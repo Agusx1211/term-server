@@ -269,7 +269,7 @@ function assertQueryReplies(
   const expected = [
     `\u001b[${originRow};${cursor.cursorX + 1}R`,
     "\u001b[?25;1$y",
-    "\u001b[?1;2c",
+    "\u001b[?62;4;9;22c",
     `\u001b[8;${cursor.rows};${cursor.cols}t`,
     `\u001b[4;${viewport.pixelHeight};${viewport.pixelWidth}t`,
     `\u001b[6;${Math.floor(viewport.pixelHeight / cursor.rows)};${Math.floor(viewport.pixelWidth / cursor.cols)}t`,

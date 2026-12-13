@@ -140,8 +140,6 @@ test("@p0 @smoke P0-12 Forced WebGL context loss", async ({ page, server }, test
     artifactName: "p0-12-before-loss",
   });
   const beforeLossPixels = await screenshotRegion(page, terminal.xtermHost);
-  const beforeLossEvents = await terminalEvents(page, terminalId);
-  const beforeLossEventId = beforeLossEvents.at(-1)?.id ?? 0;
   const beforeLoss = await terminal.snapshot();
   if (!beforeLoss) throw new Error("missing diagnostics snapshot before context loss");
 
@@ -161,9 +159,8 @@ test("@p0 @smoke P0-12 Forced WebGL context loss", async ({ page, server }, test
   expect(lossEvent.type).toBe("renderer-context-loss");
   expect(fallbackEvent.data.reason).toBe("context-loss");
 
-  const afterLossEvents = await terminalEvents(page, terminalId);
-  const afterLossCursor = afterLossEvents.at(-1)?.id ?? beforeLossEventId;
-  const lossViewportEvent = await waitForViewportEvent(page, terminalId, afterLossCursor);
+  // The viewport can be reported in the same frame as the renderer fallback.
+  const lossViewportEvent = await waitForViewportEvent(page, terminalId, fallbackEvent.id);
   expect(lossViewportEvent.data.source).toBe("proposed");
   expect(lossViewportEvent.snapshot.renderer).toBe("canvas");
   expect(lossViewportEvent.snapshot.contextLossCount).toBe(1);

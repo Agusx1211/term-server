@@ -7,3 +7,4 @@ import "./styles.css";
 configurePwaIdentity();
 registerPwaWorker();
 render(<App />, document.getElementById("app")!);
+document.getElementById("startup")?.remove();
