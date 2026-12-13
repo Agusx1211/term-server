@@ -2392,15 +2392,28 @@ pub fn build_router(state: AppState, client_directory: Option<PathBuf>) -> Route
         .with_state(state);
 
     if let Some(directory) = client_directory {
-        let index = directory.join("index.html");
-        router = router.route(
-            "/",
-            get_service(ServeFile::new(&index)).layer(SetResponseHeaderLayer::overriding(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-cache"),
-            )),
-        );
-        router = router.fallback_service(ServeDir::new(directory).fallback(ServeFile::new(index)));
+        // Release archives can share timestamps. Never return an old shell on
+        // If-Modified-Since, or serve HTML in place of a missing hashed module.
+        let fresh = |name: &str| {
+            get_service(ServeFile::new(directory.join(name)))
+                .layer::<_, std::convert::Infallible>(axum::middleware::map_request(
+                    |mut request: Request| async {
+                        request.headers_mut().remove(header::IF_MODIFIED_SINCE);
+                        request
+                    },
+                ))
+                .layer(SetResponseHeaderLayer::overriding(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-store"),
+                ))
+        };
+        router = router
+            .route("/", fresh("index.html"))
+            .route("/index.html", fresh("index.html"))
+            .route("/sw.js", fresh("sw.js"))
+            .route("/startup.js", fresh("startup.js"))
+            .nest_service("/assets", ServeDir::new(directory.join("assets")))
+            .fallback_service(ServeDir::new(&directory).fallback(fresh("index.html")));
     }
 
     router = router
@@ -2427,7 +2440,7 @@ pub fn build_router(state: AppState, client_directory: Option<PathBuf>) -> Route
         .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static(
-                "default-src 'self'; base-uri 'self'; connect-src 'self' ws: wss:; font-src 'self' data:; img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+                "default-src 'self'; base-uri 'self'; connect-src 'self' ws: wss:; font-src 'self' data:; img-src 'self' data: blob:; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
             ),
         ));
 
@@ -4313,14 +4326,41 @@ mod tests {
         )
         .await
         .unwrap();
-        let response = build_router(test_state().await, Some(directory.path().to_path_buf()))
+        let router = build_router(test_state().await, Some(directory.path().to_path_buf()));
+        for uri in ["/", "/index.html", "/?fresh=123", "/old-path"] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header(header::IF_MODIFIED_SINCE, "Fri, 01 Jan 2100 00:00:00 GMT")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        }
+        let missing = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/assets/obsolete.js")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let response = router
             .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers().get(header::CACHE_CONTROL).unwrap(),
-            "no-cache"
+            "no-store"
         );
         assert!(
             response

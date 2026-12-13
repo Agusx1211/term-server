@@ -1,3 +1,4 @@
+import { preferences } from "../lib/browser-storage";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { basicSetup, EditorView } from "codemirror";
@@ -57,12 +58,12 @@ export function ResourceDocuments({
   onDeleteArtifact,
 }: ResourceDocumentsProps) {
   const [lineWrapping, setLineWrapping] = useState(
-    () => localStorage.getItem(LINE_WRAPPING_STORAGE_KEY) !== "false",
+    () => preferences.getItem(LINE_WRAPPING_STORAGE_KEY) !== "false",
   );
   const toggleLineWrapping = () => {
     setLineWrapping((current) => {
       const next = !current;
-      localStorage.setItem(LINE_WRAPPING_STORAGE_KEY, String(next));
+      preferences.setItem(LINE_WRAPPING_STORAGE_KEY, String(next));
       return next;
     });
   };

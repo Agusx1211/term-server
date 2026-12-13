@@ -1,3 +1,4 @@
+import { preferences } from "../lib/browser-storage";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { lazy, Suspense } from "preact/compat";
 import {
@@ -299,7 +300,7 @@ function TreeNode({
 
 const loadCollapsed = (): Set<string> => {
   try {
-    return new Set(JSON.parse(localStorage.getItem("term-server:collapsed") ?? "[]") as string[]);
+    return new Set(JSON.parse(preferences.getItem("term-server:collapsed") ?? "[]") as string[]);
   } catch {
     return new Set();
   }
@@ -307,7 +308,7 @@ const loadCollapsed = (): Set<string> => {
 
 const loadSidebarWidth = () => {
   try {
-    return parseSidebarWidth(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
+    return parseSidebarWidth(preferences.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
   } catch {
     return DEFAULT_SIDEBAR_WIDTH;
   }
@@ -419,7 +420,7 @@ export function Sidebar({
   const updateSidebarWidth = (width: number, persist = false) => {
     sidebarWidthRef.current = width;
     setSidebarWidth(width);
-    if (persist) localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(width));
+    if (persist) preferences.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(width));
   };
 
   const startResize = (event: PointerEvent) => {
@@ -448,7 +449,7 @@ export function Sidebar({
     if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
     resizeStart.current = undefined;
     document.body.classList.remove("sidebar-resizing");
-    localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidthRef.current));
+    preferences.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidthRef.current));
   };
 
   const resizeWithKeyboard = (event: KeyboardEvent) => {
@@ -477,7 +478,7 @@ export function Sidebar({
     if (next.has(path)) next.delete(path);
     else next.add(path);
     setCollapsed(next);
-    localStorage.setItem("term-server:collapsed", JSON.stringify([...next]));
+    preferences.setItem("term-server:collapsed", JSON.stringify([...next]));
   };
   const collapseAll = () => {
     const categoryPaths: string[] = [];
@@ -489,7 +490,7 @@ export function Sidebar({
     };
     collect(tree);
     setCollapsed(new Set(categoryPaths));
-    localStorage.setItem("term-server:collapsed", JSON.stringify(categoryPaths));
+    preferences.setItem("term-server:collapsed", JSON.stringify(categoryPaths));
   };
   const visibleCollapsed = query ? new Set<string>() : collapsed;
   const renderNode = (node: TerminalTreeNode) => (

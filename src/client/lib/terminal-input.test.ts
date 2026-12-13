@@ -89,6 +89,7 @@ describe("terminal input encoding", () => {
 
   it("suppresses only replies that protocol v2 already generates on the server", () => {
     const owned = [
+      "\x1b[?62;4;9;22c",
       "\x1b[?1;2c",
       "\x1b[>0;276;0c",
       "\x1b[0n",

@@ -169,6 +169,20 @@ import { WorkingDuration } from "./WorkingDuration";
 import { VoiceNoteButton } from "./VoiceNoteButton";
 import { agentStatusPresentation, type AgentStatusTone } from "../lib/agent-status";
 
+// A browser policy may disable WebAssembly entirely. Keep text terminals
+// available in that case, and register all decoders before the first PTY write.
+async function loadImageAddon() {
+  try {
+    // Empty WebAssembly module (magic number + version).
+    await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+    return (await import("@xterm/addon-image")).ImageAddon;
+  } catch {
+    return undefined;
+  }
+}
+
+const ImageAddon = await loadImageAddon();
+
 interface TerminalPaneProps {
   terminal: TerminalInfo;
   config: ClientConfig;
@@ -461,6 +475,18 @@ export function TerminalPane({
       }),
     );
     term.open(host);
+    // The broker answers DA1 and viewport queries, even without a browser.
+    // Limit decoded pixels and history per pane, including cached mobile panes.
+    if (ImageAddon) {
+      term.loadAddon(new ImageAddon({
+        enableSizeReports: false,
+        pixelLimit: 4 * 1024 * 1024,
+        storageLimit: 24,
+        sixelSizeLimit: 8 * 1024 * 1024,
+        iipSizeLimit: 8 * 1024 * 1024,
+        kittySizeLimit: 8 * 1024 * 1024,
+      }));
+    }
     throttleTerminalScrollbarHide(term);
     // Keyboard state (see terminal-keyboard.ts): textarea focus combined with
     // the visual viewport, since focus alone misreads both platforms.
@@ -478,7 +504,7 @@ export function TerminalPane({
       setKeyboardOpen(open);
     };
     const sampleViewport = () => {
-      if (!visualViewport) return;
+      if (!visualViewport || visualViewport.width <= 0 || visualViewport.height <= 0) return;
       viewportCovered = sharedKeyboardViewport.observe({
         width: visualViewport.width,
         height: visualViewport.height,
@@ -594,25 +620,25 @@ export function TerminalPane({
     // Renderer state for debug recording. xterm does not expose the active
     // renderer, so we track whether WebGL loaded and capture the rendered
     // output (buffer model + canvas) ourselves while a recording is active.
-    let rendererKind: "webgl" | "canvas" | "dom" = "canvas";
+    type FallbackReason = "context-loss" | "pixel-mismatch" | "load-failed";
+    let renderer: "loading" | "webgl" | FallbackReason = "loading";
     let reportedViewport = "";
-    let webglLoaded = false;
-    let webglContextLost = false;
     let webglAddon: { dispose(): void } | undefined;
-    let removeWebglContextLossListener: (() => void) | undefined;
+    let removeWebglObservers: (() => void) | undefined;
     let unregisterContextLossControl: (() => void) | undefined;
     const RENDER_SAMPLE_MS = 250;
     const SCREENSHOT_SAMPLE_MS = 1000;
     let lastRenderSample = 0;
     let lastScreenshotSample = 0;
     const recordRenderer = (): void => {
+      const rendererKind = renderer === "webgl" ? "webgl" : "canvas";
       diagnosticsHandle?.update({ renderer: rendererKind });
       if (!isDebugRecordingActive()) return;
       recordDebugEvent(terminal.id, {
         type: "renderer",
         renderer: rendererKind,
-        webglLoaded,
-        contextLost: webglContextLost,
+        webglLoaded: renderer === "webgl",
+        contextLost: renderer === "context-loss",
         dpr: window.devicePixelRatio || 1,
       });
     };
@@ -694,22 +720,22 @@ export function TerminalPane({
       term.refresh(0, term.rows - 1);
       resyncScrollArea();
     };
-    const fallbackFromWebgl = (): void => {
-      if (disposed || webglContextLost) return;
+    const fallbackFromWebgl = (reason: FallbackReason): void => {
+      if (disposed || (renderer !== "loading" && renderer !== "webgl")) return;
       // Mark the transition before disposing. xterm's addon cleanup removes
       // its restoration listener, so a restored context can never revive the
       // renderer or dispose resources that now belong to the fallback.
-      webglContextLost = true;
-      removeWebglContextLossListener?.();
-      removeWebglContextLossListener = undefined;
+      renderer = reason;
+      removeWebglObservers?.();
+      removeWebglObservers = undefined;
       unregisterContextLossControl?.();
       unregisterContextLossControl = undefined;
       webglAddon?.dispose();
       webglAddon = undefined;
-      rendererKind = "canvas";
-      webglLoaded = false;
-      diagnosticsHandle?.rendererContextLost();
+      if (reason === "context-loss") diagnosticsHandle?.rendererContextLost();
+      else diagnosticsHandle?.rendererFallback(reason);
       recordRenderer();
+      if (reason === "load-failed") return;
       term.refresh(0, term.rows - 1);
       resyncScrollArea();
       reportedViewport = "";
@@ -718,58 +744,54 @@ export function TerminalPane({
     void (diagnosticsHandle?.beforeRendererLoad() ?? Promise.resolve())
       .then(() => import("@xterm/addon-webgl"))
       .then(({ WebglAddon }) => {
-        if (disposed || webglContextLost) return;
-        try {
-          const webgl = new WebglAddon();
-          webglAddon = webgl;
-          webgl.onContextLoss(fallbackFromWebgl);
-          unregisterContextLossControl = diagnosticsHandle?.registerContextLossControl(() => {
-            const canvases = term.element?.querySelectorAll<HTMLCanvasElement>("canvas") ?? [];
-            for (const canvas of canvases) {
-              const context = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
-              const extension = context?.getExtension("WEBGL_lose_context");
-              if (extension) {
-                extension.loseContext();
-                return;
-              }
+        if (disposed || renderer !== "loading") return;
+        const webgl = new WebglAddon();
+        webglAddon = webgl;
+        const onContextLoss = (): void => fallbackFromWebgl("context-loss");
+        webgl.onContextLoss(onContextLoss);
+        unregisterContextLossControl = diagnosticsHandle?.registerContextLossControl(() => {
+          const canvases = term.element?.querySelectorAll<HTMLCanvasElement>("canvas") ?? [];
+          for (const canvas of canvases) {
+            const context = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+            const extension = context?.getExtension("WEBGL_lose_context");
+            if (extension) {
+              extension.loseContext();
+              return;
             }
-            throw new Error("WEBGL_lose_context is unavailable for the active WebGL canvas");
-          });
-          term.loadAddon(webgl);
-          const webglCanvas = term.element?.querySelector<HTMLCanvasElement>(
-            ".xterm-screen canvas:not(.xterm-link-layer)",
-          );
-          if (webglCanvas) {
-            const onContextLoss = (): void => fallbackFromWebgl();
-            webglCanvas.addEventListener("webglcontextlost", onContextLoss);
-            removeWebglContextLossListener = () => {
-              webglCanvas.removeEventListener("webglcontextlost", onContextLoss);
-            };
           }
-          rendererKind = "webgl";
-          webglLoaded = true;
-          diagnosticsHandle?.rendererLoaded("webgl");
-          resyncScrollArea();
-          reportTerminalViewport.current?.();
-          recordRenderer();
-        } catch {
-          removeWebglContextLossListener?.();
-          removeWebglContextLossListener = undefined;
-          webglAddon?.dispose();
-          webglAddon = undefined;
-          unregisterContextLossControl?.();
-          unregisterContextLossControl = undefined;
-          // xterm's built-in renderer is the compatibility fallback.
-          diagnosticsHandle?.rendererFallback("load-failed");
-          recordRenderer();
+          throw new Error("WEBGL_lose_context is unavailable for the active WebGL canvas");
+        });
+        term.loadAddon(webgl);
+        const webglCanvas = term.element?.querySelector<HTMLCanvasElement>(
+          ".xterm-screen canvas:not(.xterm-link-layer):not([class*='xterm-image-layer'])",
+        );
+        if (webglCanvas) {
+          webglCanvas.addEventListener("webglcontextlost", onContextLoss);
+          // Some mobile browsers report CSS pixels in devicePixelContentBoxSize.
+          // xterm then shrinks the backing buffer while still drawing at full
+          // device resolution, clipping entire rows. Allow fractional rounding.
+          const sizeObserver = new MutationObserver(() => {
+            const dpr = window.devicePixelRatio || 1;
+            const width = parseFloat(webglCanvas.style.width) * dpr;
+            const height = parseFloat(webglCanvas.style.height) * dpr;
+            if (width > 0 && height > 0 && (
+              Math.abs(width - webglCanvas.width) > Math.max(2, dpr)
+              || Math.abs(height - webglCanvas.height) > Math.max(2, dpr)
+            )) fallbackFromWebgl("pixel-mismatch");
+          });
+          sizeObserver.observe(webglCanvas, { attributeFilter: ["width", "height"] });
+          removeWebglObservers = () => {
+            sizeObserver.disconnect();
+            webglCanvas.removeEventListener("webglcontextlost", onContextLoss);
+          };
         }
+        renderer = "webgl";
+        diagnosticsHandle?.rendererLoaded("webgl");
+        resyncScrollArea();
+        reportTerminalViewport.current?.();
+        recordRenderer();
       })
-      .catch(() => {
-        if (!disposed) {
-          diagnosticsHandle?.rendererFallback("load-failed");
-          recordRenderer();
-        }
-      });
+      .catch(() => fallbackFromWebgl("load-failed"));
 
     const send = (message: ClientTerminalMessage) => {
       if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
@@ -839,6 +861,8 @@ export function TerminalPane({
     // newest message is routinely older than any fixed budget even though the
     // connection is perfectly healthy.
     let pendingPingSince: number | undefined;
+    let wakeTimer: number | undefined;
+    let connectingSince = 0;
     let hasSynced = false;
     let recoveringOutput = false;
     let reportedIssue = "";
@@ -849,6 +873,7 @@ export function TerminalPane({
     };
     let serverViewport: TerminalViewportSize | undefined;
     let suspendSocket: (() => void) | undefined;
+    let expireSocket: (() => void) | undefined;
     let terminalEpoch: number | undefined;
     let checkpointMaximumBytes = 0;
     let checkpointBinary = false;
@@ -1264,6 +1289,7 @@ export function TerminalPane({
         url.searchParams.set("sequence", String(resumeSequence));
         if (terminalEpoch !== undefined) url.searchParams.set("epoch", String(terminalEpoch));
       }
+      connectingSince = Date.now();
       const next = new WebSocket(url);
       const socketGeneration = diagnosticsHandle?.socketCreated(next, url.toString()) ?? 0;
       // A reconnect can land on an older broker generation than the last
@@ -1339,16 +1365,18 @@ export function TerminalPane({
       next.binaryType = "arraybuffer";
       socket.current = next;
       next.addEventListener("open", () => {
-        if (!isCurrentSocket(generation, next)) return;
+        if (!isCurrentSocket(generation, next) || closeHandled) return;
         diagnosticsHandle?.socketOpened(next);
         pendingPingSince = undefined;
         reportViewport();
       });
 
       next.addEventListener("message", (event) => {
-        if (!isCurrentSocket(generation, next) || protocolFailed || abandoned) return;
+        if (!isCurrentSocket(generation, next) || protocolFailed || abandoned || closeHandled) return;
         diagnosticsHandle?.socketMessage(next, event.data);
-        // Any message answers whatever ping is outstanding: the server is alive.
+        // Traffic satisfies the periodic keepalive. Only a pong proves the
+        // restored connection is bidirectional: WebKit can deliver queued
+        // output and size reports from before the app was suspended.
         pendingPingSince = undefined;
         let eagerFrame: TerminalFrame | undefined;
         let queuedBytes = 0;
@@ -1424,6 +1452,10 @@ export function TerminalPane({
             if (!isCurrentSocket(generation, next) || messageQueueGeneration !== generation
               || protocolFailed || abandoned) return;
             const message = JSON.parse(String(event.data)) as ServerTerminalMessage;
+            if (message.type === "pong" && wakeTimer !== undefined) {
+              clearTimeout(wakeTimer);
+              wakeTimer = undefined;
+            }
             if (message.type === "ready") {
               recordDebugEvent(terminal.id, { type: "control", message });
               flowControlled = message.flowControl === true;
@@ -1595,11 +1627,14 @@ export function TerminalPane({
           failProtocol(error);
         });
       });
-      next.addEventListener("close", () => {
+      const handleClose = () => {
         if (closeHandled) return;
         closeHandled = true;
         diagnosticsHandle?.socketClosed(next);
         if (!isCurrentSocket(generation, next)) return;
+        expireSocket = undefined;
+        if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+        wakeTimer = undefined;
         recordDebugEvent(terminal.id, { type: "disconnect", cause: "close" });
         // A server exit is sent immediately before the socket closes. Let all
         // messages already delivered by this socket run before invalidating it;
@@ -1658,7 +1693,15 @@ export function TerminalPane({
             connect();
           }, delay);
         });
-      });
+      };
+      next.addEventListener("close", handleClose);
+      expireSocket = () => {
+        // A dead network cannot complete the WebSocket close handshake.
+        // Drain already received output and resume even if close never fires.
+        if (!isCurrentSocket(generation, next) || closeHandled) return;
+        closeTerminalSocket(next, "timeout");
+        handleClose();
+      };
       next.addEventListener("error", () => {
         if (!isCurrentSocket(generation, next)) return;
         next.close();
@@ -1708,6 +1751,7 @@ export function TerminalPane({
         now: Date.now(),
         exited: exited.current,
         readyState: current?.readyState,
+        connectingSince,
         deadSocketTicks,
         hidden: document.hidden,
         visible: visibleState.current,
@@ -1770,12 +1814,42 @@ export function TerminalPane({
         return;
       }
       if (decision.action === "timeout") {
-        closeTerminalSocket(current, "timeout");
+        expireSocket?.();
         return;
       }
       if (pendingPingSince === undefined) pendingPingSince = Date.now();
       current.send(JSON.stringify({ type: "ping" } satisfies ClientTerminalMessage));
     }, TERMINAL_KEEPALIVE_INTERVAL_MS);
+
+    // The browser can restore a socket that still says OPEN after the radio
+    // switched networks. Give it a fresh ping instead of waiting a full minute.
+    const wake = () => {
+      if (document.hidden || !visibleState.current || exited.current || disposed) return;
+      sampleViewport();
+      repaintAndResyncScrollArea.current?.();
+      reportViewport();
+      const current = socket.current;
+      if (!current) {
+        connect();
+        return;
+      }
+      if (current.readyState !== WebSocket.OPEN) return;
+      if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+      pendingPingSince = Date.now();
+      current.send(JSON.stringify({ type: "ping" } satisfies ClientTerminalMessage));
+      wakeTimer = window.setTimeout(() => {
+        wakeTimer = undefined;
+        if (document.hidden || !visibleState.current || exited.current || disposed) return;
+        if (socket.current === current && current.readyState === WebSocket.OPEN
+          && unparsedWrites === 0) expireSocket?.();
+      }, 5000);
+    };
+    const restorePage = (event: PageTransitionEvent) => {
+      if (event.persisted) wake();
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pageshow", restorePage);
+    window.addEventListener("online", wake);
 
     const observer = new ResizeObserver(reportViewport);
     observer.observe(host);
@@ -1813,8 +1887,8 @@ export function TerminalPane({
     if (isDebugRecordingActive()) startCapture();
 
     return () => {
-      removeWebglContextLossListener?.();
-      removeWebglContextLossListener = undefined;
+      removeWebglObservers?.();
+      removeWebglObservers = undefined;
       webglAddon = undefined;
       unregisterContextLossControl?.();
       unregisterContextLossControl = undefined;
@@ -1836,6 +1910,10 @@ export function TerminalPane({
       clearCheckpointTimer();
       viewportReporter.cancel();
       clearInterval(keepaliveTimer);
+      if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("pageshow", restorePage);
+      window.removeEventListener("online", wake);
       renderDisposable.dispose();
       selectionDisposable.dispose();
       recordingDisposable();
@@ -1885,18 +1963,6 @@ export function TerminalPane({
     });
     return () => cancelAnimationFrame(frame);
   }, [active, visible]);
-
-  useEffect(() => {
-    // A backgrounded tab stops animation frames while agent output keeps
-    // growing the buffer, so the scroll range is stale the moment the user
-    // returns — exactly when they scroll. Re-sync on every return to
-    // foreground; nothing else in the pane observes document visibility.
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") repaintAndResyncScrollArea.current?.();
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, []);
 
   useEffect(() => {
     const term = xterm.current;

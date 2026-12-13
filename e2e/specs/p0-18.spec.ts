@@ -230,7 +230,7 @@ async function assertQueryResponses(
   const expectedPayloads = [
     `\x1b[${before.cursorY + 1};${before.cursorX + 1}R`,
     "\x1b[?25;1$y",
-    "\x1b[?1;2c",
+    "\x1b[?62;4;9;22c",
     `\x1b[8;${expected.rows};${expected.cols}t`,
     `\x1b[4;${expected.pixelHeight};${expected.pixelWidth}t`,
     `\x1b[6;${Math.floor(expected.pixelHeight / expected.rows)};${Math.floor(expected.pixelWidth / expected.cols)}t`,
@@ -485,6 +485,14 @@ test("P0-18 Multi-client viewport election @p0 @smoke", async ({
     expect((await paneB.snapshot())?.socketGeneration).toBe(2);
     await assertPtySize(server, paneB, terminalId, smallest, "P018_SIZE_RECONNECT_B");
 
+    // Both clients acknowledge parsing before xterm paints. In WebKit the
+    // second page can still be showing the previous frame at screenshot time.
+    const waitForPaint = () => Promise.all([page, pageB].map((client) =>
+      client.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      })),
+    ));
+    await waitForPaint();
     const beforeA = await screenshotRegion(page, paneA.xtermHost);
     const beforeB = await screenshotRegion(pageB, paneB.xtermHost);
     await paneA.sendInput(`PRINT ${FINAL_MARKER} ${FINAL_TEXT}`, true);
@@ -497,6 +505,7 @@ test("P0-18 Multi-client viewport election @p0 @smoke", async ({
       contains: `[E2E:PRINT:${FINAL_MARKER}:${FINAL_TEXT}]`,
       occurrences: 1,
     }, { timeout: WAIT_TIMEOUT_MS });
+    await waitForPaint();
     await expectKnownMarkerChanged(page, paneA.xtermHost, beforeA, {
       minimumChangedRatio: 0.001,
       testInfo,

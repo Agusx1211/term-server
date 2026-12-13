@@ -13,8 +13,13 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=1" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>term-server</title>
+    <script src="/startup.js" defer></script>
   </head>
   <body>
+    <div id="startup" style="position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#181818;color:#ddd;font:16px system-ui">
+      <p role="status">Starting term-server…</p>
+      <a style="color:#80caff;padding:12px" href="/?retry=1">Reload app</a>
+    </div>
     <div id="app"></div>
     <script type="module" src="/main.tsx"></script>
   </body>
