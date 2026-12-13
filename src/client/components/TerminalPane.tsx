@@ -1378,12 +1378,10 @@ export function TerminalPane({
       next.addEventListener("message", (event) => {
         if (!isCurrentSocket(generation, next) || protocolFailed || abandoned || closeHandled) return;
         diagnosticsHandle?.socketMessage(next, event.data);
-        // Any message answers whatever ping is outstanding: the server is alive.
+        // Traffic satisfies the periodic keepalive. Only a pong proves the
+        // restored connection is bidirectional: WebKit can deliver queued
+        // output and size reports from before the app was suspended.
         pendingPingSince = undefined;
-        if (wakeTimer !== undefined) {
-          clearTimeout(wakeTimer);
-          wakeTimer = undefined;
-        }
         let eagerFrame: TerminalFrame | undefined;
         let queuedBytes = 0;
         if (event.data instanceof ArrayBuffer) {
@@ -1458,6 +1456,10 @@ export function TerminalPane({
             if (!isCurrentSocket(generation, next) || messageQueueGeneration !== generation
               || protocolFailed || abandoned) return;
             const message = JSON.parse(String(event.data)) as ServerTerminalMessage;
+            if (message.type === "pong" && wakeTimer !== undefined) {
+              clearTimeout(wakeTimer);
+              wakeTimer = undefined;
+            }
             if (message.type === "ready") {
               recordDebugEvent(terminal.id, { type: "control", message });
               flowControlled = message.flowControl === true;
@@ -1635,6 +1637,8 @@ export function TerminalPane({
         diagnosticsHandle?.socketClosed(next);
         if (!isCurrentSocket(generation, next)) return;
         expireSocket = undefined;
+        if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+        wakeTimer = undefined;
         recordDebugEvent(terminal.id, { type: "disconnect", cause: "close" });
         // A server exit is sent immediately before the socket closes. Let all
         // messages already delivered by this socket run before invalidating it;
@@ -1841,7 +1845,7 @@ export function TerminalPane({
         wakeTimer = undefined;
         if (document.hidden || !visibleState.current || exited.current || disposed) return;
         if (socket.current === current && current.readyState === WebSocket.OPEN
-          && pendingPingSince !== undefined) expireSocket?.();
+          && unparsedWrites === 0) expireSocket?.();
       }, 5000);
     };
     const restorePage = (event: PageTransitionEvent) => {

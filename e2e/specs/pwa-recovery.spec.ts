@@ -1,7 +1,7 @@
 import { expect, test } from "../fixtures/test.js";
 import { LoginPage } from "../pages/login-page.js";
 import { WorkbenchPage } from "../pages/workbench-page.js";
-import { expectTerminalSynchronized } from "../assertions/terminal-state.js";
+import { expectTerminalSynchronized, waitForFontSettledViewport } from "../assertions/terminal-state.js";
 
 test.describe("Installed app startup @pr @nightly", () => {
   test.use({
@@ -87,11 +87,15 @@ test.describe("Installed app startup @pr @nightly", () => {
     const terminalId = await page.locator(".pane-slot").first().getAttribute("data-terminal-id");
     if (!terminalId) throw new Error("Missing test terminal");
     await expectTerminalSynchronized(page, terminalId);
+    await waitForFontSettledViewport(page, terminalId);
     const connection = await faultController.waitFor((event) =>
       event.type === "connection-open" && event.terminalId === terminalId);
     const drop = faultController.drop({ terminalId, generation: connection.generation });
     try {
       await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+      await faultController.waitFor((event) => event.terminalId === terminalId
+        && event.direction === "browser-to-server" && event.frame?.jsonType === "ping",
+      { timeoutMs: 3000 });
       await faultController.waitFor((event) => event.type === "connection-open"
         && event.terminalId === terminalId && event.connectionId !== connection.connectionId,
       { timeoutMs: 12_000 });
