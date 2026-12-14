@@ -103,7 +103,9 @@ The live terminal displays Sixel, Kitty graphics sent as direct image data, and 
 
 After an update, reload the page and launch Codex in a new terminal. New terminals advertise Sixel in the primary device attributes and set `TERM_PROGRAM=term-server-kitty` for programs that detect Kitty graphics by name. `TERM` remains `xterm-256color`. In an existing shell, start `TERM_PROGRAM=term-server-kitty codex` to opt in without closing that shell.
 
-The viewer requires WebAssembly and limits each pane to a 24 MB image cache, about four million pixels per image, and 8 MiB per transfer. Images can be evicted or disappear when restoring a text snapshot. Keep the original file if you need it later.
+The viewer requires WebAssembly and limits each pane to a 24 MB decoded image cache, about four million pixels per image, and 8 MiB per transfer. When an application moves Kitty images, the pane can retain up to 8 MiB of detached image data for reuse. Images can be evicted or disappear when restoring a text snapshot. Keep the original file if you need it later.
+
+The sidebar preview can show inline images from a visible pane when both views are in sync and the pane is scrolled to the bottom.
 
 ### Virtual microphone and speaker
 

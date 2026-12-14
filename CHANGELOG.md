@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.1 - 2026-12-14
+
+- **Codex image redraws.** Fixed gray checkerboards and leftover image fragments covering terminal text. Codex can move a Kitty image without sending its pixels again. Removing or replacing an image clears its old position.
+- **Sidebar previews.** Hovering over a visible terminal now shows its inline images when the preview and live pane are synchronized at the bottom of the terminal.
+- **Upgrade.** Reload the page after updating. Running sessions stay open. No broker restart or data migration is required. Images already missing from a restored text snapshot may need to be sent again.
+
 ## 0.26.0 - 2026-12-13
 
 - **Inline terminal images.** View Sixel graphics, Kitty direct uploads (including Codex image previews) and iTerm2 inline images. Each pane limits image size and cache usage. Text terminals remain usable when WebAssembly is disabled.
