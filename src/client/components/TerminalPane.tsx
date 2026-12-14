@@ -168,6 +168,8 @@ import { ArtifactDrawer } from "./ArtifactDrawer";
 import { WorkingDuration } from "./WorkingDuration";
 import { VoiceNoteButton } from "./VoiceNoteButton";
 import { agentStatusPresentation, type AgentStatusTone } from "../lib/agent-status";
+import { installTerminalImages } from "../lib/terminal-images";
+import { registerImageSource } from "../lib/terminal-image-preview";
 
 // A browser policy may disable WebAssembly entirely. Keep text terminals
 // available in that case, and register all decoders before the first PTY write.
@@ -475,18 +477,7 @@ export function TerminalPane({
       }),
     );
     term.open(host);
-    // The broker answers DA1 and viewport queries, even without a browser.
-    // Limit decoded pixels and history per pane, including cached mobile panes.
-    if (ImageAddon) {
-      term.loadAddon(new ImageAddon({
-        enableSizeReports: false,
-        pixelLimit: 4 * 1024 * 1024,
-        storageLimit: 24,
-        sixelSizeLimit: 8 * 1024 * 1024,
-        iipSizeLimit: 8 * 1024 * 1024,
-        kittySizeLimit: 8 * 1024 * 1024,
-      }));
-    }
+    if (ImageAddon) installTerminalImages(term, ImageAddon);
     throttleTerminalScrollbarHide(term);
     // Keyboard state (see terminal-keyboard.ts): textarea focus combined with
     // the visual viewport, since focus alone misreads both platforms.
@@ -816,6 +807,7 @@ export function TerminalPane({
       }
     };
     const stream = new TerminalStreamState();
+    const unregisterImages = registerImageSource(terminal.id, { term, stream, visible: () => visibleState.current });
     const backlog = new TerminalRenderBacklog();
     let acceptingInput = false;
     let parsingOutput = false;
@@ -1915,6 +1907,7 @@ export function TerminalPane({
       window.removeEventListener("pageshow", restorePage);
       window.removeEventListener("online", wake);
       renderDisposable.dispose();
+      unregisterImages();
       selectionDisposable.dispose();
       recordingDisposable();
       stopCapture();

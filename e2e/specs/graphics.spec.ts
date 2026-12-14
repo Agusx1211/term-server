@@ -52,6 +52,63 @@ test("a policy blocking WebAssembly leaves text terminals usable @pr @nightly", 
   await expect.poll(async () => (await pane.snapshot())?.xterm.text).toContain("[E2E:PRINT:plain:text]");
 });
 
+test("Codex can move and delete Kitty images without covering later text @pr @nightly @fallback", async ({ page, baseURL }) => {
+  await page.goto(baseURL);
+  await new LoginPage(page).login();
+  const workbench = new WorkbenchPage(page);
+  await workbench.createTerminal();
+  const id = await page.locator(".pane-slot").first().getAttribute("data-terminal-id");
+  if (!id) throw new Error("Missing test terminal");
+  const pane = workbench.terminal(id);
+  await expectTerminalSynchronized(page, id);
+  const { rows } = await waitForFontSettledViewport(page, id);
+  const emit = async (label: string, data: string) => {
+    const bytes = Buffer.from(`\x1b[?2026h${data}\x1b[18;1H\x1b[?2026l`);
+    await pane.insertText(`BYTES ${label} ${bytes.toString("hex")}`);
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await pane.snapshot())?.xterm.text).toContain(`[E2E:BYTES:${label}:EMIT]`);
+  };
+  const pixels = (surface = pane.xtermHost) => surface.evaluate((host, rows) => {
+    const canvas = host.querySelector<HTMLCanvasElement>("canvas.xterm-image-layer-top,canvas.terminal-preview-images");
+    if (!canvas) return ["clear", "clear", "clear"];
+    const ctx = canvas.getContext("2d")!;
+    return [3, 8, 13].map((row) => {
+      const [r, , b, a] = ctx.getImageData(3, Math.floor(canvas.height * (row - 0.5) / rows), 1, 1).data;
+      if (!a) return "clear";
+      if (r! > 220 && b! < 30) return "red";
+      if (b! > 220 && r! < 30) return "blue";
+      return "unexpected overlay";
+    });
+  }, rows);
+  const kitty = (control: string, payload = "") => `\x1b_G${control},q=2;${payload}\x1b\\`;
+  const upload = (id: number, rgb: string) => kitty(`a=T,t=d,f=24,s=1,v=1,c=8,r=2,C=1,i=${id}`, rgb);
+  const place = kitty("a=p,i=49409,c=8,r=2,C=1");
+  await emit("initial", "\x1b[3;1H" + upload(49409, "/wAA") + "\x1b[13;1H" + upload(49410, "AAD/"));
+  await expect.poll(pixels).toEqual(["red", "clear", "blue"]);
+  // The actual Codex redraw moves one ID without retransmitting its PNG.
+  await emit("move", "\x1b[8;1H" + kitty("a=d,d=i,i=49409") + place + "\x1b[3;1HREADABLE");
+  await expect.poll(pixels).toEqual(["clear", "red", "blue"]);
+  await expect.poll(async () => (await pane.snapshot())?.xterm.text).toContain("READABLE");
+  await page.locator(`.terminal-row[data-terminal-id="${id}"]`).hover();
+  const preview = page.locator(".terminal-preview-images");
+  await expect(preview).toBeVisible();
+  await expect.poll(() => pixels(page.locator(".terminal-preview-xterm"))).toEqual(["clear", "red", "blue"]);
+  await page.mouse.move(1, 1);
+  await expect(preview).toHaveCount(0);
+  // The cursor stays below both images. Only the delete invalidates row 8.
+  await emit("free", kitty("a=d,d=I,i=49409"));
+  await expect.poll(pixels).toEqual(["clear", "clear", "blue"]);
+  await emit("missing", "\x1b[3;1H" + place + "\x1b[8;1HNOW TEXT");
+  await expect.poll(pixels).toEqual(["clear", "clear", "blue"]);
+  await emit("replace", "\x1b[3;1H" + upload(49410, "/wAA"));
+  await expect.poll(pixels).toEqual(["red", "clear", "clear"]);
+  const redisplay = "\x1b[8;1H" + kitty("a=p,i=49410,c=8,r=2,C=1");
+  await emit("hide", kitty("a=d,d=a") + redisplay);
+  await expect.poll(pixels).toEqual(["clear", "red", "clear"]);
+  await emit("clear", kitty("a=d,d=A") + redisplay);
+  await expect.poll(pixels).toEqual(["clear", "clear", "clear"]);
+});
+
 test("Sixel, chunked Kitty PNG and iTerm2 render through a live PTY @pr @nightly @fallback", async ({ page, baseURL }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

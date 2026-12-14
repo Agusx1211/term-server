@@ -12,6 +12,7 @@ import {
 } from "../lib/terminal-preview";
 import { PanoptesUnicode17Addon } from "../lib/terminal-unicode";
 import { tuiCompatibilityOptions } from "../lib/terminal-compatibility";
+import { previewTerminalImages } from "../lib/terminal-image-preview";
 import { loadTerminalNerdFont, TERMINAL_FONT_FAMILY } from "../lib/terminal-font";
 import { addTerminalStreamProtocol, closeTerminalSocket } from "../lib/terminal-socket";
 import {
@@ -129,6 +130,7 @@ export function TerminalPreview({
     fitExistingGrid();
 
     const stream = new TerminalStreamState();
+    const images = previewTerminalImages(terminal.id, term, stream);
     const backlog = new TerminalRenderBacklog();
     let abandoned = false;
     let messageQueue = Promise.resolve();
@@ -188,6 +190,7 @@ export function TerminalPreview({
     socket.binaryType = "arraybuffer";
     diagnosticsHandle?.socketCreated(socket, url.toString());
     const showUnavailable = (value: string) => {
+      images?.dispose();
       reportedUnavailable = true;
       setConnection("unavailable");
       setMessage(value);
@@ -283,6 +286,7 @@ export function TerminalPreview({
           if (control.type === "synced") {
             stream.finish(control.sequence);
             term.scrollToBottom();
+            images?.draw();
             setConnection("connected");
             setMessage("Live");
             diagnosticsHandle?.streamState({
@@ -324,6 +328,7 @@ export function TerminalPreview({
       disposed = true;
       clearInterval(keepaliveTimer);
       renderDisposable.dispose();
+      images?.dispose();
       resizeObserver.disconnect();
       backlog.reset();
       diagnosticsHandle?.dispose();
