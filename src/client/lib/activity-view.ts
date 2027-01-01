@@ -6,6 +6,7 @@ import type {
 import type { ViewedAgentRevisions } from "./agent-attention";
 import { commandCompletionEvent, type ViewedCommandCompletions } from "./command-status";
 import { structurallyEqual } from "./structural-equality";
+import { programCompletion } from "./program-status";
 
 const EMPTY_ACTIVITY_VIEW: ActivityView = {
   agentCompletedAt: 0,
@@ -20,7 +21,9 @@ export function mergeActivityViews(
   current: ActivityView | undefined,
   next: ActivityView | undefined,
 ): ActivityView {
+  const programCompletedAt = Math.max(current?.programCompletedAt ?? 0, next?.programCompletedAt ?? 0);
   return {
+    ...(programCompletedAt ? { programCompletedAt } : {}),
     agentCompletedAt: Math.max(
       current?.agentCompletedAt ?? 0,
       next?.agentCompletedAt ?? 0,
@@ -83,6 +86,8 @@ export function currentActivityViewUpdate(
   if (completion != null && completion > viewed.commandCompletedAt) {
     update.commandCompletedAt = completion;
   }
+  const program = programCompletion(terminal);
+  if (program > (viewed.programCompletedAt ?? 0)) update.programCompletedAt = program;
   return Object.keys(update).length ? update : null;
 }
 

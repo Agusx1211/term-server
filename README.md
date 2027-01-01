@@ -64,6 +64,8 @@ On first boot, open `https://127.0.0.1:8090`. term-server prints a random passwo
 - **Files when needed:** searchable explorer, local image, PDF, audio, and video previews with built-in players, direct downloads, and a lazy-loaded CodeMirror editor with syntax highlighting, atomic saves, and stale-file conflict detection.
 - **Voice notes:** the microphone button in a terminal's header records a note in the browser; stopping saves it to `/tmp/temp-server/files` on the host and types its path into that terminal, ready for an agent or a transcription command. Notes are WebM/Opus or M4A depending on the browser (WAV where `MediaRecorder` is missing), and recording needs HTTPS or localhost for microphone access.
 - **Agent-connected artifacts:** multiline handoffs stay attached to the terminal and agent that created them, with inline text, image, PDF, audio, and video previews plus an optional full editor.
+- **Interactive panels** let you compare images, annotate a batch, answer questions and inspect live metrics. A script can receive the result as structured JSON.
+- **Inbox** gathers requests and results across workspaces. Open it from the tray button or press Ctrl/Cmd + Shift + period. Scripts can send progress and questions with `term-server report`.
 - **Virtual audio devices:** a browser microphone can become the host's default **Term Server Microphone**, while host audio sent to **Term Server Speaker** plays through a selected browser output. Multiple tabs mix into the same microphone and listen to the same speaker with bounded jitter buffers in both directions.
 - **Process visibility and control:** a lightweight Linux `/proc` sampler shows the complete live descendant process tree, foreground job, CPU and memory usage, and lets you send SIGTERM to a selected process. Command lines are secret-aware and redacted; input, output, and exited processes are not retained.
 - **Terminal-scoped access approvals:** each terminal has one Access panel for secret requests, proactive in-memory secret grants, revocation, activity, and reviewed local sudo commands. Secret values never return to the agent; sudo requires the user's password for the immutable command shown in the panel. Agents can also have the broker generate a secret they never see and hand it to the user for a single reveal in the panel.
@@ -172,6 +174,87 @@ mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills"
 ln -s "$PWD/skills/term-server-artifacts" \
   "${CODEX_HOME:-$HOME/.codex}/skills/term-server-artifacts"
 ```
+
+### Interactive panels
+
+![Comparing two icon sets and adding a note in an interactive panel](docs/screenshots/interactive-panel.png)
+
+Try this in a new term-server terminal. Open the inbox, pick a format and send the answer.
+The waiting command prints JSON with the chosen action and the field values.
+
+```bash
+"$TERM_SERVER_EXECUTABLE" panel --wait 120 <<'PANEL'
+{
+  "version": 1,
+  "title": "Export settings",
+  "metrics": [{"label":"Render time","value":"16 ms","series":[42,35,38,22,25,16]}],
+  "fields": [
+    {"id":"format","type":"choice","label":"Deliver as","options":["SVG","PNG"],"required":true},
+    {"id":"notes","type":"text","label":"Notes"}
+  ],
+  "actions": ["Send settings"]
+}
+PANEL
+```
+
+Omit `--wait` to print the path immediately. Run `"$TERM_SERVER_EXECUTABLE" panel --wait-for "$path"`
+to check an existing panel, optionally adding `--wait SECONDS`. Exit code 2 means it is still
+waiting. When publishing with `--wait`, the path goes to stderr and only the answer goes to stdout.
+The response contains `revision`, `submittedAt`, `action`, `answers` and `reviews`.
+
+The [artifact skill](skills/term-server-artifacts/SKILL.md) includes a complete review example.
+Any tool can also publish a single `*.panel.json` file through the normal artifact helper.
+The definition can be up to 256 KiB. Combine these sections as needed.
+
+| Section | Contents |
+| --- | --- |
+| `metrics` | Up to 32 entries with a label, a string value, optional detail and a numeric series of up to 256 samples. Point at a chart to inspect individual values. |
+| `items` | Up to 200 review items with unique ids, labels, optional descriptions and absolute local image paths. Set `before` and `image` for a comparison slider. |
+| `choices` | Up to eight decisions for each item. Defaults to Approve and Revise. Focus the gallery, use the arrow keys to browse, or press a choice number to decide and advance. |
+| `fields` | Up to 32 questions of type `text`, `choice` or `multiple`. Set `required` to enforce an answer and use `options` for selectable values. |
+| `actions` | Up to six submit labels. A review or form gets a default submit button. Each action saves an answer. It cannot run commands. |
+
+A metrics-only panel is a live dashboard. Replace its file atomically to update it in place.
+For reviews, keep the images and JSON stable until the answer arrives. Use a new image path for new
+pixels. A revision covers the JSON bytes, including the paths. Each revision accepts one response
+in a private sidecar file in the same artifact directory. Drafts are shared by the drawer, tab
+and inbox in the current page. Submitted answers survive reloads until the artifact is removed.
+Panels render built-in controls and plain text. Keep credentials and privileged operations in Access.
+
+### Inbox and program status
+
+![The inbox showing access, review and terminal requests alongside job results](docs/screenshots/attention-inbox.png)
+
+Open the tray in Workspaces or the mobile toolbar. Search by workspace, terminal or message,
+move with the arrow keys and press Enter to open a result. Escape returns to the list or closes it.
+Review Access requests and panels there, or jump straight to a terminal waiting for input.
+**Mark all as read** applies to the filtered finished results. Failures and live requests stay
+visible. **Running** shows active agents, long commands and reported tasks.
+Open **Processes** in a terminal to see all its current reports, including results already marked read.
+
+Any program can report directly to the PTY, including tools running over SSH. A local script can use
+the bundled command. Repeat the same task id as the work progresses.
+
+```bash
+term_server_report() { "$TERM_SERVER_EXECUTABLE" report "$@"; }
+term_server_report working "Encoding assets" --id build/images --progress 42
+term_server_report blocked "Choose the destination" --id build/images --kind question
+read -r destination
+term_server_report done "Ready for review" --id build/images
+```
+
+The command writes [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status) to stdout.
+For example, `printf '\033]7501;state=working:id=build:progress=42\007'` needs no installed CLI.
+Supported states are `idle`, `working`, `blocked`, `done`, `error` and `clear`. Reports replace
+the named task. Use `--app` and `--title` for labels, `--progress 0..100` for work or waits, and
+`--kind question|permission|auth` for a blocked task. Clear a branch with `term_server_report clear --id build`
+or all records with `term_server_report clear`. There are up to 64 records per terminal.
+
+A shell prompt marker, an observed foreground job ending or a terminal exit retires unfinished
+reports. Results survive until replaced or cleared. Visiting the terminal, typing there or marking
+a result read acknowledges it across browsers. A status message cannot approve access or inject
+input. Only the authenticated app shows the supplied text. New terminals support reporting after
+the upgrade. Existing sessions can stay on their original broker.
 
 ### Terminal access approvals
 

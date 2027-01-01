@@ -45,6 +45,8 @@ import { pushoverBellEnabled, setPushoverBell } from "../lib/pushover";
 import { agentSubtitle } from "../lib/agent-activity";
 import { agentStatusPresentation, type AgentStatusTone } from "../lib/agent-status";
 import { commandSubtitle } from "../lib/command-status";
+import { primaryProgram, programDescription } from "../lib/program-status";
+import { ProgramActivity } from "./ProgramActivity";
 import { configureTerminalDrag } from "../lib/layout";
 import {
   terminalPreviewAllowed,
@@ -63,6 +65,7 @@ import {
 import { buildTerminalTree, type TerminalTreeNode } from "../lib/tree";
 import { terminalControlBadges, type TerminalControlBadge } from "../lib/terminal-control";
 import { FileExplorer } from "./FileExplorer";
+import { InboxButton } from "./InboxButton";
 import { WorkingDuration } from "./WorkingDuration";
 
 const TerminalPreview = lazy(() =>
@@ -70,10 +73,13 @@ const TerminalPreview = lazy(() =>
 );
 
 interface SidebarProps {
+  inboxCount: number;
+  onInbox: () => void;
   terminals: TerminalInfo[];
   activeIds: string[];
   attentionTerminalIds: Set<string>;
   artifactCounts: ReadonlyMap<string, number>;
+  pendingPanels: ReadonlySet<string>;
   mobileOpen: boolean;
   creating: boolean;
   settingsActive: boolean;
@@ -101,6 +107,7 @@ interface NodeProps {
   activeIds: string[];
   attentionTerminalIds: Set<string>;
   artifactCounts: ReadonlyMap<string, number>;
+  pendingPanels: ReadonlySet<string>;
   pushoverEnabled: boolean;
   pushoverMode: PushoverMode;
   onTogglePushoverBell: (terminalId: string) => void;
@@ -123,6 +130,7 @@ function TreeNode({
   activeIds,
   attentionTerminalIds,
   artifactCounts,
+  pendingPanels,
   pushoverEnabled,
   pushoverMode,
   onTogglePushoverBell,
@@ -144,8 +152,10 @@ function TreeNode({
   if (!hasChildren && terminal) {
     const needsAttention = attentionTerminalIds.has(terminal.id);
     const artifactCount = artifactCounts.get(terminal.id) ?? 0;
+    const pending = pendingPanels.has(terminal.id);
     const pendingAccessRequests = terminal.pendingAccessRequests ?? 0;
     const waitingForAccess = pendingAccessRequests > 0;
+    const report = terminal.agent?.status === "blocked" ? undefined : primaryProgram(terminal);
     const controlBadges = terminalControlBadges(terminal.control);
     const activityClass = terminal.agent
       ? `agent-row agent-${terminal.agent.status}`
@@ -183,7 +193,7 @@ function TreeNode({
           <span class="terminal-copy">
             <span class="terminal-title">{terminal.name}</span>
             <span class="terminal-meta">
-              <span>{terminal.agent
+              <span>{report ? programDescription(report) : terminal.agent
                 ? agentSubtitle(terminal.agent)
                 : terminal.command
                   ? commandSubtitle(terminal.command)
@@ -191,22 +201,23 @@ function TreeNode({
               {controlBadges.map((badge) => <ControlBadgeIcon key={badge.kind} badge={badge} />)}
               {artifactCount > 0 && (
                 <span
-                  class="terminal-artifact-count"
-                  title={`${artifactCount} session ${artifactCount === 1 ? "artifact" : "artifacts"}`}
+                  class={`terminal-artifact-count ${pending ? "pending" : ""}`}
+                  title={pending ? "Panel waiting for your response" : `${artifactCount} session ${artifactCount === 1 ? "artifact" : "artifacts"}`}
                 >
-                  <PackageOpen size={9} /> {artifactCount}
+                  <PackageOpen size={9} /> {pending ? "Review" : artifactCount}
                 </span>
               )}
             </span>
           </span>
-          {(terminal.agent || waitingForAccess) && (
+          {report && !waitingForAccess && <ProgramActivity record={report} />}
+          {((!report && terminal.agent) || waitingForAccess) && (
             <AgentState
               agent={terminal.agent}
               needsAttention={needsAttention}
               pendingAccessRequests={pendingAccessRequests}
             />
           )}
-          {!waitingForAccess && !terminal.agent && terminal.command && (
+          {!report && !waitingForAccess && !terminal.agent && terminal.command && (
             <CommandState command={terminal.command} needsAttention={needsAttention} />
           )}
           {terminal.status === "exited" && <span class="tree-status">{terminal.exitCode ?? "exit"}</span>}
@@ -277,6 +288,7 @@ function TreeNode({
               activeIds={activeIds}
               attentionTerminalIds={attentionTerminalIds}
               artifactCounts={artifactCounts}
+              pendingPanels={pendingPanels}
               pushoverEnabled={pushoverEnabled}
               pushoverMode={pushoverMode}
               onTogglePushoverBell={onTogglePushoverBell}
@@ -315,10 +327,13 @@ const loadSidebarWidth = () => {
 };
 
 export function Sidebar({
+  inboxCount,
+  onInbox,
   terminals,
   activeIds,
   attentionTerminalIds,
   artifactCounts,
+  pendingPanels,
   mobileOpen,
   creating,
   settingsActive,
@@ -502,6 +517,7 @@ export function Sidebar({
       activeIds={activeIds}
       attentionTerminalIds={attentionTerminalIds}
       artifactCounts={artifactCounts}
+      pendingPanels={pendingPanels}
       pushoverEnabled={pushover.enabled}
       pushoverMode={pushover.mode}
       onTogglePushoverBell={togglePushoverBell}
@@ -538,6 +554,7 @@ export function Sidebar({
         <span>{filesOpen ? "FILES" : "WORKSPACES"}</span>
         <div>
           <button ref={mobileCloseButton} class="icon-button mobile-only" onClick={onMobileClose} aria-label="Close sidebar"><X size={18} /></button>
+          <InboxButton count={inboxCount} onOpen={onInbox} />
           <button
             class={`icon-button ${filesOpen ? "active" : ""}`}
             onClick={() => setFilesOpen((current) => !current)}

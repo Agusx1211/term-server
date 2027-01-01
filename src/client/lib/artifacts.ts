@@ -1,5 +1,6 @@
 import type { ArtifactEntry, TerminalInfo } from "../../shared/types";
 import { resourceTypeFor, type ResourceTab } from "./resources";
+import { structurallyEqual } from "./structural-equality";
 
 export interface ArtifactDeleteTarget {
   id: string;
@@ -16,6 +17,7 @@ const sameArtifactOrigin = (
   && left?.sessionId === right?.sessionId
   && left?.terminalName === right?.terminalName
   && left?.agentKind === right?.agentKind
+  && structurallyEqual(left?.panel, right?.panel)
 );
 
 export function artifactOwnerLabel(
@@ -43,6 +45,7 @@ export function resourceForArtifact(
       sessionId: artifact.sessionId,
       terminalName: terminal?.name ?? "Previous terminal",
       agentKind: artifact.producer ?? terminal?.agent?.kind,
+      panel: artifact.panel,
     },
   };
 }
@@ -61,6 +64,7 @@ export function reconcileArtifactResources(
       resource.artifact ? artifactsById.get(resource.artifact.id) : undefined
     ) ?? artifactsByPath.get(resource.path);
     if (!artifact) return resource;
+    if (resource.dirty && artifact.panel) return resource;
     const updated = resourceForArtifact(artifact, terminalsById.get(artifact.sessionId));
     if (
       resource.path === updated.path
@@ -130,6 +134,8 @@ export function stableArtifactInventory(
       && artifact.audio === candidate.audio
       && artifact.video === candidate.video
       && artifact.editable === candidate.editable
+      && structurallyEqual(artifact.panel, candidate.panel)
+      && artifact.panelError === candidate.panelError
       && artifact.producer === candidate.producer;
   });
   return unchanged ? current : next;

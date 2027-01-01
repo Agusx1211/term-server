@@ -73,6 +73,9 @@ import {
   withActivityView,
 } from "./lib/activity-view";
 import { documentTitle } from "./lib/document-title";
+import { inboxRows } from "./lib/inbox";
+import { hasPanelDraft, prunePanels } from "./lib/panel";
+import { ProgramAlerts, programCompletion, programLabels, reportedCommand } from "./lib/program-status";
 import {
   CONFIRM_TERMINAL_KILLS_STORAGE_KEY,
   parseConfirmTerminalKills,
@@ -150,6 +153,7 @@ import {
 } from "./lib/layout";
 import { Login } from "./components/Login";
 import { Sidebar } from "./components/Sidebar";
+import { InboxButton } from "./components/InboxButton";
 import { SettingsWorkspace } from "./components/SettingsWorkspace";
 import { StatusModules } from "./components/StatusModules";
 import {
@@ -190,6 +194,9 @@ const TerminalPane = lazy(() =>
 );
 const ResourceDocuments = lazy(() =>
   import("./components/ResourceWorkspace").catch(() => ({ default: ModuleRecovery })),
+);
+const AttentionInbox = lazy(() =>
+  import("./components/AttentionInbox").catch(() => ({ default: ModuleRecovery })),
 );
 
 type WorkspaceState = "connecting" | "unavailable" | "signed-out" | "ready";
@@ -407,6 +414,8 @@ export function App() {
   const [notice, setNotice] = useState("");
   const [completionToasts, setCompletionToasts] = useState<CompletionToast[]>([]);
   const [mobileSidebar, setMobileSidebar] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [revealTerminal, setRevealTerminal] = useState<string>();
   const [notificationMode, setNotificationMode] = useState(initialNotificationMode);
   const [notificationPosition, setNotificationPosition] = useState(initialNotificationPosition);
   const [notificationDuration, setNotificationDuration] = useState(initialNotificationDuration);
@@ -446,6 +455,7 @@ export function App() {
   const pendingActivityViews = useRef(new Map<string, UpdateActivityView>());
   const completionToastTimers = useRef(new Map<string, number>());
   const notificationModeRef = useRef(notificationMode);
+  const programAlerts = useRef(new ProgramAlerts());
   notificationModeRef.current = notificationMode;
   const notificationDurationRef = useRef(notificationDuration);
   notificationDurationRef.current = notificationDuration;
@@ -470,6 +480,8 @@ export function App() {
   };
 
   const invalidateAuthentication = (): void => {
+    setInboxOpen(false);
+    setRevealTerminal(undefined);
     authGeneration.current += 1;
     for (const controller of authControllers.current) controller.abort();
     authControllers.current.clear();
@@ -1102,7 +1114,7 @@ export function App() {
     const deliver = (terminalId: string, event: number) => {
       const terminal = terminalsRef.current.find((candidate) => candidate.id === terminalId);
       const command = terminal?.command;
-      if (!terminal || !command || commandCompletionEvent(command) !== event) return;
+      if (!terminal || !command || commandCompletionEvent(command) !== event || reportedCommand(terminal)) return;
       const body = `${command.name} finished in ${terminal.workspace}`;
       const toast = {
         id: `command:${terminal.id}:${event}`,
@@ -1128,6 +1140,32 @@ export function App() {
     }
   }, [authenticated, terminals]);
 
+  useEffect(() => {
+    if (!authenticated) {
+      programAlerts.current = new ProgramAlerts();
+      return;
+    }
+    const changes = programAlerts.current.update(terminals, Date.now());
+    for (const terminal of terminals) {
+      const report = changes.get(terminal.id);
+      if (!report) continue;
+      // Program-provided text stays inside its terminal and the authenticated inbox.
+      deliverCompletionNotification({
+        mode: notificationModeRef.current,
+        toast: {
+          id: `program:${terminal.id}:${report.updatedAt}`,
+          terminalId: terminal.id,
+          title: terminal.name,
+          color: terminal.color,
+          body: `Program in ${terminal.workspace} · ${programLabels[report.state]}`,
+        },
+        tag: `term-server:program:${terminal.id}`,
+        showToast: showCompletionToast,
+        onOpen: () => openTerminal(terminal.id),
+      });
+    }
+  }, [authenticated, terminals]);
+
   useEffect(() => () => {
     for (const pending of pendingAgentNotifications.current.values()) clearTimeout(pending.timer);
     for (const timer of completionToastTimers.current.values()) clearTimeout(timer);
@@ -1135,7 +1173,7 @@ export function App() {
 
   useEffect(() => {
     const warnUnsaved = (event: BeforeUnloadEvent) => {
-      if (!resources.some((resource) => resource.dirty)) return;
+      if (!hasPanelDraft() && !resources.some((resource) => resource.dirty)) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -1159,7 +1197,29 @@ export function App() {
   }, [mobileSidebar]);
 
   const terminalById = useMemo(() => new Map(terminals.map((terminal) => [terminal.id, terminal])), [terminals]);
+  const inbox = useMemo(() => inboxRows(terminals, artifacts), [terminals, artifacts]);
+  const pendingPanels = useMemo(() => new Set(inbox.filter((row) => row.source === "panel")
+    .map((row) => row.terminal.id)), [inbox]);
+  const inboxCount = inbox.filter((row) => row.group !== "working").length;
+  const openInbox = () => {
+    setMobileSidebar(false);
+    setInboxOpen(true);
+  };
+  useEffect(() => {
+    if (!authenticated) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.code !== "Period" || !event.shiftKey || !(event.metaKey || event.ctrlKey)
+        || event.altKey || event.isComposing || event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMobileSidebar(false);
+      setInboxOpen((current) => !current);
+    };
+    window.addEventListener("keydown", shortcut, true);
+    return () => window.removeEventListener("keydown", shortcut, true);
+  }, [authenticated]);
   const artifactCounts = useMemo(() => artifactCountsBySession(artifacts), [artifacts]);
+  useEffect(() => prunePanels(authenticated ? artifacts : []), [authenticated, artifacts]);
   const artifactsBySession = useMemo(() => {
     const grouped = new Map<string, ArtifactEntry[]>();
     for (const artifact of artifacts) {
@@ -1173,7 +1233,8 @@ export function App() {
     () => new Set(terminals.flatMap((terminal) => {
       const viewed = activityView(terminal);
       return agentNeedsAttention(terminal.agent, viewed.agentCompletedAt)
-          || commandNeedsAttention(terminal.command, viewed.commandCompletedAt)
+          || (!reportedCommand(terminal) && commandNeedsAttention(terminal.command, viewed.commandCompletedAt))
+          || programCompletion(terminal) > (viewed.programCompletedAt ?? 0)
         ? [terminal.id]
         : [];
     })),
@@ -1256,18 +1317,32 @@ export function App() {
     });
   }, [paneIds, terminals, cachedTerminals]);
 
-  const markTerminalActivityViewed = (id: string) => {
+  const saveActivityView = async (id: string, update: UpdateActivityView) => {
+    const viewed = await api.updateTerminalActivityView(id, update);
+    setTerminals((current) => current.map((candidate) => (
+      candidate.id === id ? withActivityView(candidate, viewed) : candidate
+    )));
+  };
+  const markTerminalActivityViewed = (id: string, interaction = false) => {
     const terminal = terminalsRef.current.find((candidate) => candidate.id === id);
     if (!terminal) return;
     const update = currentActivityViewUpdate(terminal);
     if (!update) return;
+    // A report may be the only indication that a job failed. Leave it visible
+    // until the user actually visits the terminal, types, or marks it read.
+    if (!interaction) delete update.programCompletedAt;
 
     const pending = pendingActivityViews.current.get(id);
     if (
       (update.agentCompletedAt ?? 0) <= (pending?.agentCompletedAt ?? 0)
       && (update.commandCompletedAt ?? 0) <= (pending?.commandCompletedAt ?? 0)
+      && (update.programCompletedAt ?? 0) <= (pending?.programCompletedAt ?? 0)
     ) return;
     const requested = {
+      programCompletedAt: Math.max(
+        update.programCompletedAt ?? 0,
+        pending?.programCompletedAt ?? 0,
+      ) || undefined,
       agentCompletedAt: Math.max(
         update.agentCompletedAt ?? 0,
         pending?.agentCompletedAt ?? 0,
@@ -1278,12 +1353,7 @@ export function App() {
       ) || undefined,
     };
     pendingActivityViews.current.set(id, requested);
-    void api.updateTerminalActivityView(id, requested)
-      .then((viewed) => {
-        setTerminals((current) => current.map((candidate) => (
-          candidate.id === id ? withActivityView(candidate, viewed) : candidate
-        )));
-      })
+    void saveActivityView(id, requested)
       .catch(() => {})
       .finally(() => {
         if (pendingActivityViews.current.get(id) === requested) {
@@ -1299,11 +1369,12 @@ export function App() {
       || activeResource
       || settingsActive
       || mobileSidebar
+      || inboxOpen
       || document.visibilityState !== "visible"
       || !document.hasFocus()
     ) return;
     markTerminalActivityViewed(activeId);
-  }, [activeId, activeResource, settingsActive, mobileSidebar, terminals, paneIds]);
+  }, [activeId, activeResource, settingsActive, mobileSidebar, inboxOpen, terminals, paneIds]);
 
   useEffect(() => {
     const markActiveActivityViewed = () => {
@@ -1315,6 +1386,7 @@ export function App() {
         && !activeResource
         && !settingsActive
         && !mobileSidebar
+        && !inboxOpen
       ) {
         markTerminalActivityViewed(id);
       }
@@ -1325,8 +1397,9 @@ export function App() {
       window.removeEventListener("focus", markActiveActivityViewed);
       document.removeEventListener("visibilitychange", markActiveActivityViewed);
     };
-  }, [activeId, activeResource, settingsActive, mobileSidebar, paneIds]);
+  }, [activeId, activeResource, settingsActive, mobileSidebar, inboxOpen, paneIds]);
   const openTerminal = (id: string, split = false) => {
+    markTerminalActivityViewed(id, true);
     setLayout((current) => {
       const currentIds = idsFromLayout(current);
       if (currentIds.includes(id)) {
@@ -1418,7 +1491,7 @@ export function App() {
         && resource.artifact.sessionId === artifact.sessionId
       )
     ));
-    const warning = openResource?.dirty
+    const warning = openResource?.dirty || hasPanelDraft(artifact.sessionId, artifact.id)
       ? `Delete “${artifact.name}” permanently? Its unsaved changes will also be lost.`
       : `Delete “${artifact.name}” permanently? This cannot be undone.`;
     if (!confirm(warning)) return;
@@ -1858,8 +1931,8 @@ export function App() {
   const installUpdate = async () => {
     const release = updateStatus?.latest;
     if (!release) return;
-    const dirtyWarning = resources.some((resource) => resource.dirty)
-      ? " You also have unsaved file edits."
+    const dirtyWarning = hasPanelDraft() || resources.some((resource) => resource.dirty)
+      ? " You also have unsaved edits or panel answers."
       : "";
     if (!confirm(
       `Update to term-server v${release.version}? The server will reconnect while running terminal sessions stay active.${dirtyWarning}`,
@@ -2113,13 +2186,37 @@ export function App() {
             </nav>
           )}
           <VirtualAudioControl controller={virtualAudio} placement="mobile" />
+          <InboxButton count={inboxCount} onOpen={openInbox} />
         </header>
+        {inboxOpen && (
+          <Suspense fallback={null}>
+            <AttentionInbox
+              rows={inbox}
+              artifacts={artifacts}
+              terminals={terminals}
+              onClose={() => setInboxOpen(false)}
+              onRead={saveActivityView}
+              onTerminal={(id) => {
+                setInboxOpen(false);
+                setRevealTerminal(id);
+                openTerminal(id);
+              }}
+              onArtifact={(entry) => {
+                setInboxOpen(false);
+                openArtifact(entry);
+              }}
+            />
+          </Suspense>
+        )}
         {mobileSidebar && <button class="sidebar-scrim" onClick={closeMobileSidebar} aria-label="Close sidebar" />}
         <Sidebar
+          inboxCount={inboxCount}
+          onInbox={openInbox}
           terminals={terminals}
           activeIds={paneIds}
           attentionTerminalIds={attentionTerminalIds}
           artifactCounts={artifactCounts}
+          pendingPanels={pendingPanels}
           mobileOpen={mobileSidebar}
           creating={creating}
           settingsActive={settingsActive}
@@ -2211,9 +2308,15 @@ export function App() {
                     config={terminalConfig}
                     theme={theme}
                     fontSize={terminalFontSize}
-                    active={visible && terminal.id === activeId && !activeResource && !settingsActive}
+                    active={visible && terminal.id === activeId && !activeResource && !settingsActive && !inboxOpen}
+                    reveal={revealTerminal === terminal.id}
+                    onRevealed={() => setRevealTerminal(undefined)}
                     visible={visible}
-                    onActivate={() => setActiveId(terminal.id)}
+                    onActivate={() => {
+                      setActiveId(terminal.id);
+                      markTerminalActivityViewed(terminal.id, true);
+                    }}
+                    onProgramSeen={() => markTerminalActivityViewed(terminal.id, true)}
                     onClose={() => closePane(terminal.id)}
                     onRemove={() => void removeTerminal(terminal)}
                     onClone={() => void createTerminal(undefined, terminal.id)}
@@ -2356,6 +2459,15 @@ export function App() {
                   tabs={resources}
                   activePath={activeResource}
                   reviewTarget={terminals.find((terminal) => terminal.id === activeId && terminal.status === "running")?.name}
+                  onPastePanel={(id, path) => {
+                    if (!terminals.some((terminal) => terminal.id === id && terminal.status === "running")) {
+                      showNotice("The originating terminal has closed");
+                      return;
+                    }
+                    if (/[\x00-\x1f\x7f]/.test(path)) return;
+                    openTerminal(id);
+                    setPasteRequest({ id, text: shellQuote(path), nonce: Date.now() });
+                  }}
                   onPasteReview={(path) => {
                     if (!activeId || /[\x00-\x1f\x7f]/.test(path)) return;
                     openTerminal(activeId);

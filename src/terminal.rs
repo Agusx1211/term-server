@@ -223,6 +223,8 @@ pub struct TerminalInfo {
     pub agent: Option<AgentInfo>,
     #[serde(default)]
     pub command: Option<ForegroundCommandInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<crate::program_status::ProgramStatus>,
     pub created_at: u64,
     pub pid: Option<u32>,
     pub status: TerminalStatus,
@@ -1775,6 +1777,7 @@ impl TerminalSession {
         self.refresh_working_directory();
         let mut info = self.info.read().clone();
         info.clients = self.viewports.lock().sizes.len();
+        info.programs = self.output.lock().program_statuses();
         info
     }
 
@@ -2352,7 +2355,11 @@ impl TerminalSession {
             .foreground
             .as_ref()
             .map(|foreground| foreground.group);
-        let alternate_screen = self.output.lock().alternate_screen();
+        let alternate_screen = {
+            let mut output = self.output.lock();
+            output.sample_foreground(foreground_group);
+            output.alternate_screen()
+        };
         let output_bytes = self.output_bytes.load(Ordering::Relaxed);
         let (reported_state, explicit_idle_at) = {
             let signals = self.signals.lock();
@@ -3093,6 +3100,7 @@ impl TerminalManager {
                 shell,
                 agent: None,
                 command: None,
+                programs: Vec::new(),
                 created_at: SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
@@ -4090,7 +4098,7 @@ fn executable_name(command: &str) -> String {
         .to_owned()
 }
 
-fn current_millis() -> u64 {
+pub(crate) fn current_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

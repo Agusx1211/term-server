@@ -50,6 +50,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let cli = Cli::parse();
     #[cfg(unix)]
+    if let Some(CliCommand::Panel(panel)) = &cli.command {
+        std::process::exit(panel.run()?);
+    }
+    #[cfg(unix)]
+    if let Some(CliCommand::Report(report)) = &cli.command {
+        use std::io::Write;
+        std::io::stdout().write_all(report.sequence()?.as_bytes())?;
+        return Ok(());
+    }
+    #[cfg(unix)]
     if let Some(CliCommand::Access(command)) = cli.command.clone() {
         std::process::exit(access_cli::run(command).await);
     }

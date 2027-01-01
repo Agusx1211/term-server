@@ -2783,6 +2783,7 @@ mod tests {
             color: "#ffffff".to_owned(),
             agent: None,
             command: None,
+            programs: Vec::new(),
             created_at: 0,
             pid: None,
             status: TerminalStatus::Running,

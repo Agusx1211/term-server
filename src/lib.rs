@@ -19,6 +19,8 @@ pub mod debug_recording;
 pub mod files;
 pub mod fili;
 pub mod history;
+mod panels;
+pub mod program_status;
 pub mod pushover;
 pub mod status;
 pub mod terminal;
