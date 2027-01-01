@@ -12,6 +12,8 @@ import type {
   ArtifactSkillAction,
   ArtifactSkillConfig,
   ArtifactEntry,
+  PanelDocument,
+  PanelReply,
   ClientConfig,
   CreateTerminalRequest,
   RenameTerminalRequest,
@@ -306,6 +308,13 @@ export const api = {
       method: "DELETE",
     }),
   artifacts: (signal?: AbortSignal) => request<ArtifactEntry[]>("/api/artifacts", { signal }),
+  panel: (sessionId: string, id: string, signal?: AbortSignal) =>
+    request<PanelDocument>(`/api/artifacts/${sessionId}/${id}/panel`, { signal }),
+  submitPanel: (sessionId: string, id: string, reply: PanelReply) =>
+    request<PanelDocument>(`/api/artifacts/${sessionId}/${id}/panel`, {
+      method: "POST",
+      body: JSON.stringify(reply),
+    }),
   removeArtifact: (sessionId: string, artifactId: string) =>
     request<void>(`/api/artifacts/${sessionId}/${artifactId}`, { method: "DELETE" }),
   fileMetadata: (target: FileTarget) => request<FileEntry>(`/api/files/meta?${fileQuery(target)}`),

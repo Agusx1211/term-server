@@ -9,7 +9,8 @@ import {
   TerminalSquare,
   X,
 } from "lucide-preact";
-import type { ProcessRecord } from "../../shared/types";
+import type { ProcessRecord, ProgramStatus } from "../../shared/types";
+import { ProgramReports } from "./ProgramActivity";
 import { api } from "../lib/api";
 import {
   buildProcessTree,
@@ -20,10 +21,11 @@ import {
 
 interface ProcessInspectorProps {
   terminalId: string;
+  programs?: ProgramStatus[];
   onClose: () => void;
 }
 
-export function ProcessInspector({ terminalId, onClose }: ProcessInspectorProps) {
+export function ProcessInspector({ terminalId, programs, onClose }: ProcessInspectorProps) {
   const [processes, setProcesses] = useState<ProcessRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -85,6 +87,7 @@ export function ProcessInspector({ terminalId, onClose }: ProcessInspectorProps)
         Live descendants from the host process table. Command input and output are not captured.
       </div>
       <div class="process-inspector-scroll">
+        {programs && programs.length > 0 && <ProgramReports programs={programs} />}
         {error && <div class="process-inspector-error">{error}</div>}
         <section class="process-section">
           <div class="process-section-heading">

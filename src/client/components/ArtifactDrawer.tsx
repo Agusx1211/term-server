@@ -17,6 +17,7 @@ import {
 import type { ArtifactEntry, FileDocument, TerminalInfo } from "../../shared/types";
 import { api } from "../lib/api";
 import { artifactOwnerLabel, formatArtifactSize } from "../lib/artifacts";
+import { ArtifactPanel } from "./ArtifactPanel";
 
 interface ArtifactDrawerProps {
   terminal: TerminalInfo;
@@ -116,8 +117,10 @@ export function ArtifactDrawer({
             >
               <span class="artifact-list-icon"><Icon size={14} /></span>
               <span class="artifact-list-copy">
-                <strong>{artifact.name}</strong>
-                <small>{formatArtifactSize(artifact.size)} · {artifactTime(artifact.createdAt)}</small>
+                <strong>{artifact.panel?.title ?? artifact.name}</strong>
+                <small>{artifact.panel ? (
+                  artifact.panel.status === "pending" ? "Needs you" : artifact.panel.status === "live" ? "Live panel" : "Response sent"
+                ) : formatArtifactSize(artifact.size)} · {artifactTime(artifact.createdAt)}</small>
               </span>
             </button>
           );
@@ -150,13 +153,13 @@ function ArtifactInlinePreview({
   onNotice,
 }: ArtifactInlinePreviewProps) {
   const [document, setDocument] = useState<FileDocument>();
-  const [loading, setLoading] = useState(artifact.editable);
+  const [loading, setLoading] = useState(artifact.editable && !artifact.panel);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const Icon = artifactIcon(artifact);
 
   useEffect(() => {
-    if (!artifact.editable) {
+    if (!artifact.editable || artifact.panel) {
       setDocument(undefined);
       setLoading(false);
       setError("");
@@ -177,7 +180,7 @@ function ArtifactInlinePreview({
     return () => {
       cancelled = true;
     };
-  }, [artifact.path, artifact.modifiedAt, artifact.editable]);
+  }, [artifact.path, artifact.modifiedAt, artifact.editable, artifact.panel?.revision]);
 
   const copy = async () => {
     if (!document) return;
@@ -209,7 +212,7 @@ function ArtifactInlinePreview({
           <strong>{artifact.name}</strong>
           <small>Updated {artifactDateTime(artifact.modifiedAt)}</small>
         </span>
-        <button class="artifact-inline-action primary" onClick={onOpen} title="Open full editor">
+        <button class="artifact-inline-action primary" onClick={onOpen} title={artifact.panel ? "Open panel in a tab" : "Open full editor"}>
           <ExternalLink size={13} /> <span>Open</span>
         </button>
         {document && (
@@ -237,7 +240,9 @@ function ArtifactInlinePreview({
         </button>
       </header>
       <div class="artifact-inline-body">
-        {loading ? (
+        {artifact.panel ? (
+          <ArtifactPanel sessionId={artifact.sessionId} id={artifact.id} summary={artifact.panel} onNotice={onNotice} />
+        ) : loading ? (
           <div class="artifact-inline-state"><LoaderCircle class="spin" size={16} /> Loading preview…</div>
         ) : error ? (
           <div class="artifact-inline-state error">{error}</div>
@@ -270,7 +275,10 @@ function ArtifactInlinePreview({
             onError={() => setError("Unable to play this audio")}
           />
         ) : document ? (
-          <pre>{previewContent || "(Empty artifact)"}{previewTruncated ? "\n\n… Preview truncated. Open the artifact to see the rest." : ""}</pre>
+          <>
+            {artifact.panelError && <p class="panel-invalid" role="alert">{artifact.panelError}</p>}
+            <pre>{previewContent || "(Empty artifact)"}{previewTruncated ? "\n\n… Preview truncated. Open the artifact to see the rest." : ""}</pre>
+          </>
         ) : (
           <div class="artifact-inline-state">
             This file type cannot be shown inline. Open it for the full preview.

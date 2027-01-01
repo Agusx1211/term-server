@@ -166,6 +166,8 @@ import { ProcessInspector } from "./ProcessInspector";
 import { AccessPanel } from "./AccessPanel";
 import { ArtifactDrawer } from "./ArtifactDrawer";
 import { WorkingDuration } from "./WorkingDuration";
+import { primaryProgram } from "../lib/program-status";
+import { ProgramActivity } from "./ProgramActivity";
 import { VoiceNoteButton } from "./VoiceNoteButton";
 import { agentStatusPresentation, type AgentStatusTone } from "../lib/agent-status";
 import { installTerminalImages } from "../lib/terminal-images";
@@ -214,6 +216,9 @@ interface TerminalPaneProps {
   /** A request from the app to inject text (e.g. an uploaded file path) into
    * this terminal, matched by terminal id. */
   pasteRequest?: PasteRequest | null;
+  reveal?: boolean;
+  onRevealed?: () => void;
+  onProgramSeen?: () => void;
   onPasteHandled?: (id: string) => void;
 }
 
@@ -277,6 +282,9 @@ export function TerminalPane({
   onUploadFiles,
   onVoiceNote,
   pasteRequest,
+  reveal,
+  onRevealed,
+  onProgramSeen,
   onPasteHandled,
 }: TerminalPaneProps) {
   const container = useRef<HTMLDivElement>(null);
@@ -294,6 +302,8 @@ export function TerminalPane({
   const repaintAndResyncScrollArea = useRef<() => void>();
   const setTerminalVisibility = useRef<(visible: boolean) => void>();
   const terminalState = useRef(terminal);
+  const programSeen = useRef(onProgramSeen);
+  programSeen.current = onProgramSeen;
   const openFile = useRef(onOpenFile);
   const streamIssue = useRef(onStreamIssue);
   const activeState = useRef(active);
@@ -310,6 +320,8 @@ export function TerminalPane({
   const [processesOpen, setProcessesOpen] = useState(false);
   const [accessOpen, setAccessOpen] = useState(false);
   const accessPendingCount = terminal.pendingAccessRequests ?? 0;
+  const programReport = terminal.agent?.status === "blocked" || accessPendingCount
+    ? undefined : primaryProgram(terminal);
   const knownArtifactIds = useRef(new Set(artifacts.map((artifact) => artifact.id)));
   const [artifactsOpen, setArtifactsOpen] = useState(artifacts.length > 0);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -331,6 +343,7 @@ export function TerminalPane({
   );
   const artifactSignature = artifacts.map((artifact) => artifact.id).join("\u0000");
   const artifactsVisible = artifactsOpen && artifacts.length > 0;
+  const pendingPanel = artifacts.some((artifact) => artifact.panel?.status === "pending");
   const controlBadges = terminalControlBadges(terminal.control);
 
   useEffect(() => {
@@ -369,6 +382,15 @@ export function TerminalPane({
     setAccessOpen(false);
     setArtifactsOpen(true);
   }, [artifactSignature]);
+
+  useEffect(() => {
+    if (!reveal) return;
+    setProcessesOpen(false);
+    setAccessOpen(false);
+    setArtifactsOpen(false);
+    setSearchOpen(false);
+    onRevealed?.();
+  }, [reveal]);
 
   const updateMobileModifiers = (next: TerminalModifiers) => {
     modifiers.current = next;
@@ -966,6 +988,7 @@ export function TerminalPane({
         sendTextInput(data);
         return;
       }
+      if (terminalState.current.programs?.length) programSeen.current?.();
       const currentModifiers = modifiers.current;
       sendTextInput(transformTerminalInput(
         data,
@@ -2170,19 +2193,20 @@ export function TerminalPane({
             Broker v{terminal.broker.version}
           </span>
         )}
-        {terminal.agent && (
+        {programReport && <ProgramActivity record={programReport} pane />}
+        {!programReport && terminal.agent && (
           <PaneAgentState
             agent={terminal.agent}
             needsAttention={needsAttention}
             pendingAccessRequests={accessPendingCount}
           />
         )}
-        {!terminal.agent && terminal.command && (
+        {!programReport && !terminal.agent && terminal.command && (
           <PaneCommandState command={terminal.command} needsAttention={needsAttention} />
         )}
         {artifacts.length > 0 && (
           <button
-            class={`pane-artifacts ${artifactsVisible ? "active" : ""}`}
+            class={`pane-artifacts ${artifactsVisible ? "active" : ""} ${pendingPanel ? "pending" : ""}`}
             onClick={() => {
               setProcessesOpen(false);
               setAccessOpen(false);
@@ -2504,7 +2528,7 @@ export function TerminalPane({
         onClose={() => setAccessOpen(false)}
         onNotice={onNotice}
       />
-      {processesOpen && <ProcessInspector terminalId={terminal.id} onClose={() => setProcessesOpen(false)} />}
+      {processesOpen && <ProcessInspector terminalId={terminal.id} programs={terminal.programs} onClose={() => setProcessesOpen(false)} />}
       {/* The pane keeps retrying behind the out-of-date hint, so the hint has to
           survive the connecting half of that cycle rather than blink with it. */}
       {reloadRequired && connection !== "connected" && connection !== "exited" && (

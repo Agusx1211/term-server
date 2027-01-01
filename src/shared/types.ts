@@ -31,11 +31,25 @@ export interface ForegroundCommandInfo {
 export interface ActivityView {
   agentCompletedAt: number;
   commandCompletedAt: number;
+  programCompletedAt?: number;
 }
 
 export interface UpdateActivityView {
   agentCompletedAt?: number;
   commandCompletedAt?: number;
+  programCompletedAt?: number;
+}
+
+/** Untrusted OSC 7501 display data from the program in this terminal. */
+export interface ProgramStatus {
+  id: string;
+  state: "idle" | "working" | "blocked" | "done" | "error";
+  app: string | null;
+  title: string | null;
+  message: string | null;
+  progress: number | null;
+  kind: "question" | "permission" | "auth" | null;
+  updatedAt: number;
 }
 
 /** What controlling terminals may do to a terminal. */
@@ -89,6 +103,7 @@ export interface TerminalInfo {
   color: string;
   agent: AgentInfo | null;
   command: ForegroundCommandInfo | null;
+  programs?: ProgramStatus[];
   createdAt: number;
   pid: number | null;
   status: TerminalStatus;
@@ -459,6 +474,66 @@ export interface ArtifactEntry extends FileEntry {
   sessionId: string;
   createdAt: number;
   producer?: string;
+  panel?: PanelSummary;
+  panelError?: string;
+}
+
+export interface PanelSummary {
+  title: string;
+  revision: string;
+  status: "live" | "pending" | "submitted";
+  items: number;
+}
+
+export interface PanelMetric {
+  label: string;
+  value: string;
+  detail: string;
+  series: number[];
+}
+
+export interface PanelItem {
+  id: string;
+  label: string;
+  description: string;
+  image: string | null;
+  before: string | null;
+}
+
+export interface PanelField {
+  id: string;
+  label: string;
+  type: "text" | "choice" | "multiple";
+  options: string[];
+  required: boolean;
+}
+
+export interface PanelDefinition {
+  version: 1;
+  title: string;
+  description: string;
+  metrics: PanelMetric[];
+  items: PanelItem[];
+  choices: string[];
+  fields: PanelField[];
+  actions: string[];
+}
+
+export interface PanelDraft {
+  answers: Record<string, string | string[]>;
+  reviews: Record<string, { choice: string; note: string }>;
+}
+
+export interface PanelReply extends PanelDraft {
+  revision: string;
+  action: string;
+}
+
+export interface PanelDocument {
+  panel: PanelDefinition;
+  revision: string;
+  response: (PanelReply & { submittedAt: number }) | null;
+  responsePath: string;
 }
 
 export interface DirectoryListing {

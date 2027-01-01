@@ -68,6 +68,7 @@ use crate::{
     },
     files::{self, FileError},
     fili::{FiliClientConfig, FiliStream, UpdateFiliSettings},
+    panels::{self, PanelDocument, PanelError, PanelReply},
     pushover::{PushoverConfig, PushoverNotification, PushoverService, UpdatePushoverConfig},
     status::{StatusPayload, StatusService, StatusSettings, UpdateStatusSettings},
     terminal::{CreateTerminal, RenameTerminal, TerminalError, TerminalInfo},
@@ -355,6 +356,7 @@ impl ClientTerminalInfo {
 struct UpdateActivityView {
     agent_completed_at: Option<u64>,
     command_completed_at: Option<u64>,
+    program_completed_at: Option<u64>,
 }
 
 fn validated_activity_view(
@@ -385,9 +387,24 @@ fn validated_activity_view(
         ));
     }
 
+    let program_completed_at = request.program_completed_at.unwrap_or_default();
+    let latest_result = terminal
+        .programs
+        .iter()
+        .filter(|r| r.state.finished())
+        .map(|r| r.updated_at)
+        .max()
+        .unwrap_or_default();
+    if program_completed_at > latest_result {
+        return Err(ApiError::BadRequest(
+            "program completion watermark is newer than the terminal state".to_owned(),
+        ));
+    }
+
     Ok(ActivityView {
         agent_completed_at,
         command_completed_at,
+        program_completed_at,
     })
 }
 
@@ -1163,7 +1180,10 @@ async fn update_terminal_activity_view(
 ) -> Result<Json<ActivityView>, ApiError> {
     require_origin(&headers, &uri, &state)?;
     require_auth(&jar, &state)?;
-    if body.agent_completed_at.is_none() && body.command_completed_at.is_none() {
+    if body.agent_completed_at.is_none()
+        && body.command_completed_at.is_none()
+        && body.program_completed_at.is_none()
+    {
         return Err(ApiError::BadRequest(
             "at least one activity watermark is required".to_owned(),
         ));
@@ -1407,6 +1427,57 @@ async fn list_artifacts(
             ApiError::Internal
         })?;
     Ok(Json(entries))
+}
+
+async fn artifact_panel(
+    State(state): State<AppState>,
+    Path(ids): Path<(Uuid, Uuid)>,
+    jar: CookieJar,
+) -> Result<Json<PanelDocument>, ApiError> {
+    require_auth(&jar, &state)?;
+    panel_request(&state, ids, None).await
+}
+
+async fn submit_artifact_panel(
+    State(state): State<AppState>,
+    Path(ids): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+    uri: Uri,
+    jar: CookieJar,
+    Json(reply): Json<PanelReply>,
+) -> Result<Json<PanelDocument>, ApiError> {
+    require_origin(&headers, &uri, &state)?;
+    require_auth(&jar, &state)?;
+    panel_request(&state, ids, Some(reply)).await
+}
+
+async fn panel_request(
+    state: &AppState,
+    (session, artifact): (Uuid, Uuid),
+    reply: Option<PanelReply>,
+) -> Result<Json<PanelDocument>, ApiError> {
+    if !state
+        .workspace
+        .list()
+        .await?
+        .iter()
+        .any(|terminal| terminal.id == session)
+    {
+        return Err(ApiError::NotFound);
+    }
+    tokio::task::spawn_blocking(move || panels::load(session, artifact, reply))
+        .await
+        .map_err(|_| ApiError::Internal)?
+        .map(Json)
+        .map_err(|error| match error {
+            PanelError::Missing => ApiError::FileNotFound,
+            PanelError::Invalid(_) => ApiError::BadRequest(error.to_string()),
+            PanelError::Changed | PanelError::Submitted => ApiError::Conflict(error.to_string()),
+            PanelError::Write(reason) => {
+                tracing::warn!(%reason, %session, %artifact, "could not save panel response");
+                ApiError::Internal
+            }
+        })
 }
 
 async fn remove_artifact(
@@ -2337,6 +2408,12 @@ pub fn build_router(state: AppState, client_directory: Option<PathBuf>) -> Route
         .route("/audio/socket", any(audio_socket))
         .route("/artifacts", get(list_artifacts))
         .route(
+            "/artifacts/{session_id}/{artifact_id}/panel",
+            get(artifact_panel)
+                .post(submit_artifact_panel)
+                .layer(DefaultBodyLimit::max(panels::MAX_RESPONSE)),
+        )
+        .route(
             "/artifacts/{session_id}/{artifact_id}",
             delete(remove_artifact),
         )
@@ -3217,6 +3294,69 @@ mod tests {
             terminals[0]["activityViewed"],
             serde_json::json!({"agentCompletedAt": 0, "commandCompletedAt": 0})
         );
+    }
+
+    #[tokio::test]
+    async fn panel_responses_require_a_matching_session_origin_and_login() {
+        let (app, cookie) = authenticated_app().await;
+        let session = create_test_terminal(&app, &cookie).await;
+        let artifact = Uuid::new_v4();
+        let uri = format!("/api/artifacts/{session}/{artifact}/panel");
+        let session_dir = artifacts::root_directory().join(session.to_string());
+        let directory = session_dir.join(artifact.to_string());
+        std::fs::create_dir_all(&directory).unwrap();
+        let source = br#"{"version":1,"title":"Proceed?","actions":["Yes","No"]}"#;
+        std::fs::write(directory.join("question.panel.json"), source).unwrap();
+        let reply = serde_json::json!({"revision":files::version(source), "action":"Yes"});
+        let post = || {
+            Request::builder()
+                .method("POST")
+                .uri(&uri)
+                .header(header::HOST, "localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+        };
+        let get = Request::builder().uri(&uri).body(Body::empty()).unwrap();
+        assert_eq!(
+            app.clone().oneshot(get).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let anonymous = post().body(Body::from(reply.to_string())).unwrap();
+        assert_eq!(
+            app.clone().oneshot(anonymous).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let foreign = post()
+            .header(header::ORIGIN, "https://attacker.example")
+            .header(header::COOKIE, &cookie)
+            .body(Body::from(reply.to_string()))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(foreign).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        let missing = Request::builder()
+            .uri(format!(
+                "/api/artifacts/{}/{artifact}/panel",
+                Uuid::new_v4()
+            ))
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(missing).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        for expected in [StatusCode::OK, StatusCode::CONFLICT] {
+            let request = post()
+                .header(header::COOKIE, &cookie)
+                .body(Body::from(reply.to_string()))
+                .unwrap();
+            assert_eq!(
+                app.clone().oneshot(request).await.unwrap().status(),
+                expected
+            );
+        }
+        std::fs::remove_dir_all(&session_dir).unwrap();
     }
 
     #[tokio::test]

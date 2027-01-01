@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.0 - 2027-01-01
+
+- **Interactive artifacts.** Compare before and after images, review a batch with notes, fill out forms and follow live charts. Open a panel next to its terminal, in a tab or from the inbox. The new `term-server panel` command publishes JSON and can wait for a single response to that exact version.
+- **Inbox.** Open the tray in Workspaces or the mobile toolbar, or press Ctrl/Cmd + Shift + period. Search across terminals, handle Access requests and panel reviews, jump to questions and check running jobs. Marking finished work read leaves failures and unanswered requests in place.
+- **Program status.** Scripts and tools can report progress, questions, failures and results with `term-server report` or OSC 7501. Independent subtasks share a terminal. Program messages are display text and cannot grant access or enter commands.
+- **Upgrade.** Reload the browser after updating. Existing sessions stay open. Start a new terminal for program reports and the new CLI commands. Managed artifact skills follow the upgrade. No broker restart or data migration is needed.
+
 ## 0.26.1 - 2026-12-14
 
 - **Codex image redraws.** Fixed gray checkerboards and leftover image fragments covering terminal text. Codex can move a Kitty image without sending its pixels again. Removing or replacing an image clears its old position.

@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::files::{self, FileEntry};
 
-const MAX_ARTIFACTS: usize = 250;
+pub(crate) const MAX_ARTIFACTS: usize = 250;
 const MAX_METADATA_BYTES: u64 = 4 * 1024;
 const MAX_JAVASCRIPT_DATE_MILLIS: u64 = 8_640_000_000_000_000;
 const METADATA_FILE: &str = ".artifact.json";
@@ -22,6 +22,10 @@ pub struct ArtifactEntry {
     pub created_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub producer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<crate::panels::Summary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel_error: Option<String>,
     #[serde(flatten)]
     pub file: FileEntry,
 }
@@ -66,13 +70,17 @@ fn remove_in(root: &Path, session_id: Uuid, artifact_id: Uuid) -> io::Result<()>
 fn list_in(root: &Path, session_ids: &[Uuid]) -> Vec<ArtifactEntry> {
     let mut artifacts = Vec::new();
     for session_id in session_ids {
-        let Ok(entries) = fs::read_dir(root.join(session_id.to_string())) else {
+        let session = root.join(session_id.to_string());
+        if !fs::symlink_metadata(&session).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(session) else {
             continue;
         };
         artifacts.extend(
             entries
                 .filter_map(Result::ok)
-                .filter_map(|directory| artifact_from_directory(*session_id, directory)),
+                .filter_map(|directory| artifact_from_directory(*session_id, &directory.path())),
         );
     }
     artifacts.sort_by(|left, right| {
@@ -84,16 +92,37 @@ fn list_in(root: &Path, session_ids: &[Uuid]) -> Vec<ArtifactEntry> {
     if artifacts.len() > MAX_ARTIFACTS {
         artifacts.drain(..artifacts.len() - MAX_ARTIFACTS);
     }
+    for artifact in &mut artifacts {
+        if artifact.file.name.ends_with(".panel.json") {
+            match crate::panels::summary(Path::new(&artifact.file.path)) {
+                Ok(summary) => artifact.panel = Some(summary),
+                Err(error) => artifact.panel_error = Some(error.to_string()),
+            }
+        }
+    }
     artifacts
 }
 
-fn artifact_from_directory(session_id: Uuid, directory: fs::DirEntry) -> Option<ArtifactEntry> {
-    if !directory.file_type().ok()?.is_dir() {
+pub(crate) fn panel_path(root: &Path, session: Uuid, artifact: Uuid) -> Option<PathBuf> {
+    let session_dir = root.join(session.to_string());
+    if !fs::symlink_metadata(&session_dir).ok()?.is_dir() {
         return None;
     }
-    let id = directory.file_name().to_str()?.to_owned();
+    let entry = artifact_from_directory(session, &session_dir.join(artifact.to_string()))?;
+    entry
+        .file
+        .name
+        .ends_with(".panel.json")
+        .then(|| PathBuf::from(entry.file.path))
+}
+
+fn artifact_from_directory(session_id: Uuid, directory: &Path) -> Option<ArtifactEntry> {
+    let directory_metadata = fs::symlink_metadata(directory).ok()?;
+    if !directory_metadata.is_dir() {
+        return None;
+    }
+    let id = directory.file_name()?.to_str()?.to_owned();
     Uuid::parse_str(&id).ok()?;
-    let directory_metadata = directory.metadata().ok()?;
     let fallback_created_at = directory_metadata
         .created()
         .or_else(|_| directory_metadata.modified())
@@ -103,8 +132,8 @@ fn artifact_from_directory(session_id: Uuid, directory: fs::DirEntry) -> Option<
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX);
-    let metadata = artifact_metadata(&directory.path()).unwrap_or_default();
-    let mut files = fs::read_dir(directory.path())
+    let metadata = artifact_metadata(directory).unwrap_or_default();
+    let mut files = fs::read_dir(directory)
         .ok()?
         .filter_map(Result::ok)
         .filter_map(|candidate| {
@@ -125,6 +154,8 @@ fn artifact_from_directory(session_id: Uuid, directory: fs::DirEntry) -> Option<
         session_id,
         created_at: metadata.created_at.unwrap_or(fallback_created_at),
         producer: metadata.producer,
+        panel: None,
+        panel_error: None,
         file,
     })
 }
@@ -139,14 +170,18 @@ fn artifact_metadata(directory: &Path) -> Option<ArtifactMetadata> {
     metadata.created_at = metadata
         .created_at
         .filter(|timestamp| *timestamp <= MAX_JAVASCRIPT_DATE_MILLIS);
-    metadata.producer = metadata.producer.filter(|producer| {
-        !producer.is_empty()
-            && producer.len() <= 64
-            && producer
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    });
+    metadata.producer = metadata
+        .producer
+        .filter(|producer| valid_producer(producer));
     Some(metadata)
+}
+
+pub(crate) fn valid_producer(producer: &str) -> bool {
+    !producer.is_empty()
+        && producer.len() <= 64
+        && producer
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 #[cfg(test)]
