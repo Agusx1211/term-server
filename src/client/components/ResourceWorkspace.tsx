@@ -1,5 +1,6 @@
 import { preferences } from "../lib/browser-storage";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { ArtifactPanel } from "./ArtifactPanel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { basicSetup, EditorView } from "codemirror";
 import { Compartment, EditorState, StateEffect } from "@codemirror/state";
@@ -40,6 +41,7 @@ interface ResourceDocumentsProps {
   theme: ThemeName;
   reviewTarget?: string;
   onPasteReview: (path: string) => void;
+  onPastePanel: (sessionId: string, path: string) => void;
   onDirty: (path: string, dirty: boolean) => void;
   onNotice: (message: string) => void;
   onOpenArtifactSession: (sessionId: string) => void;
@@ -53,6 +55,7 @@ export function ResourceDocuments({
   onDirty,
   reviewTarget,
   onPasteReview,
+  onPastePanel,
   onNotice,
   onOpenArtifactSession,
   onDeleteArtifact,
@@ -93,8 +96,9 @@ export function ResourceDocuments({
               onDeleteArtifact={onDeleteArtifact}
             />
           ) : (
-            <TextDocument
+            <TextResource
               tab={tab}
+              onPastePanel={onPastePanel}
               theme={theme}
               lineWrapping={lineWrapping}
               onToggleLineWrapping={toggleLineWrapping}
@@ -282,8 +286,35 @@ interface TextDocumentProps {
   onDeleteArtifact: (artifact: ArtifactDeleteTarget) => Promise<void>;
 }
 
+function TextResource({ onPastePanel, ...props }: TextDocumentProps & Pick<ResourceDocumentsProps, "onPastePanel">) {
+  const { tab, onNotice, onOpenArtifactSession, onDeleteArtifact } = props;
+  const [mode, setMode] = useState<"panel" | "source">("panel");
+  const origin = tab.artifact;
+  if (mode === "source" || !origin?.panel || tab.dirty) {
+    return <TextDocument {...props} onPanel={origin?.panel ? () => setMode("panel") : undefined} />;
+  }
+  return (
+    <section class="text-document artifact-document">
+      <header class="resource-document-header">
+        <PackageOpen size={14} />
+        <span>{tab.name}</span>
+        <ArtifactOriginAction tab={tab} onOpen={onOpenArtifactSession} />
+        <em>Panel</em>
+        <button class="resource-editor-action" onClick={() => setMode("source")}>Edit source</button>
+        <DownloadAction tab={tab} />
+        <ArtifactDeleteAction tab={tab} onDelete={onDeleteArtifact} />
+      </header>
+      <ArtifactPanel
+        sessionId={origin.sessionId} id={origin.id} summary={origin.panel}
+        onNotice={onNotice} onPaste={(path) => onPastePanel(origin.sessionId, path)}
+      />
+    </section>
+  );
+}
+
 function TextDocument({
   tab,
+  onPanel,
   theme,
   lineWrapping,
   onToggleLineWrapping,
@@ -293,7 +324,7 @@ function TextDocument({
   onNotice,
   onOpenArtifactSession,
   onDeleteArtifact,
-}: TextDocumentProps) {
+}: TextDocumentProps & { onPanel?: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>();
   const lineWrappingConfig = useRef(new Compartment());
@@ -476,6 +507,11 @@ function TextDocument({
         {markdown && <button class="resource-editor-action" onClick={() => setPreview(!preview)}>
           {preview ? "Edit source" : "Preview"}
         </button>}
+        {onPanel && (
+          <button class="resource-editor-action" onClick={onPanel}
+            disabled={tab.dirty || saving || document?.version !== tab.artifact?.panel?.revision}
+            title="Preview the saved panel">Preview</button>
+        )}
         <DownloadAction tab={tab} />
         <button
           class="resource-editor-action resource-copy"

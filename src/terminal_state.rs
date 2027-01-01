@@ -5,6 +5,7 @@ use unicode_width::UnicodeWidthChar;
 use uuid::Uuid;
 
 use crate::history::{MAX_SCROLLBACK_BYTES, TerminalScrollbackPage, clean_terminal_text};
+use crate::program_status::{ProgramStatus, ProgramStatuses};
 
 // Half the budget goes to the delta ring. Resuming from it is what preserves a
 // browser's own scrollback, which is two orders of magnitude deeper than the
@@ -402,6 +403,15 @@ impl TerminalOutputState {
 
     pub fn mark_exited(&mut self, exit_code: u32) {
         self.exit_code = Some(exit_code);
+        self.terminal.programs.finish();
+    }
+
+    pub fn program_statuses(&self) -> Vec<ProgramStatus> {
+        self.terminal.programs.snapshot()
+    }
+
+    pub fn sample_foreground(&mut self, group: Option<i32>) {
+        self.terminal.programs.sample_foreground(group);
     }
 
     pub fn exit_code(&self) -> Option<u32> {
@@ -513,6 +523,7 @@ impl DeltaBuffer {
 }
 
 struct CanonicalTerminal {
+    programs: ProgramStatuses,
     parser: vt100::Parser,
     scrollback_rows: usize,
     normal_before_alt: Option<vt100::Screen>,
@@ -535,6 +546,7 @@ impl CanonicalTerminal {
     fn new(rows: u16, cols: u16, scrollback_rows: usize) -> Self {
         Self {
             parser: vt100::Parser::new(rows, cols, scrollback_rows),
+            programs: ProgramStatuses::default(),
             scrollback_rows,
             normal_before_alt: None,
             normal_execution_before_alt: None,
@@ -584,7 +596,9 @@ impl CanonicalTerminal {
                 .observe(&sequence.bytes, self.parser.screen());
             self.kitty_keyboard
                 .observe(&sequence.bytes, self.parser.screen().alternate_screen());
-            if let Some(response) = terminal_query_response(
+            if self.programs.observe(&sequence.bytes) {
+                self.responses.push_back(b"\x1b]7501;?\x1b\\".to_vec());
+            } else if let Some(response) = terminal_query_response(
                 &sequence.bytes,
                 self.parser.screen(),
                 &self.execution,
@@ -810,6 +824,7 @@ impl CanonicalTerminal {
         let mut resized = Self::new(rows, cols, scrollback_rows);
         resized.process(&snapshot);
         resized.responses.clear();
+        resized.programs = std::mem::take(&mut self.programs);
         resized.pixel_width = pixel_width;
         resized.pixel_height = pixel_height;
         *self = resized;

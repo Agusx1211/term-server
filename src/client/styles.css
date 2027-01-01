@@ -159,6 +159,14 @@ body.sidebar-resizing .sidebar-resize-handle::after { background: var(--focus); 
 body.sidebar-resizing, body.sidebar-resizing * { cursor: col-resize !important; user-select: none !important; }
 .sidebar-header { display: flex; align-items: center; justify-content: space-between; padding: 0 7px 0 13px; font-size: 11px; }
 .sidebar-header > div { display: flex; gap: 1px; }
+.icon-button.inbox-button { position: relative; }
+.inbox-button span {
+  position: absolute; top: -3px; right: -3px; min-width: 13px; padding: 0 3px; text-align: center;
+  line-height: 13px; font-size: 9px; font-weight: 700; border-radius: 7px; color: #fff; background: var(--accent);
+}
+.mobile-toolbar .inbox-button { height: var(--mobile-toolbar-height); width: 42px; flex: none; }
+.mobile-toolbar .inbox-button svg { width: 19px; height: 19px; }
+.mobile-toolbar .inbox-button span { top: 4px; right: 3px; }
 .tree-search {
   height: 27px; margin: 4px 8px; display: flex; align-items: center; gap: 6px; padding: 0 7px;
   background: var(--input); border: 1px solid transparent; border-radius: 3px; color: var(--muted);
@@ -265,6 +273,19 @@ body.sidebar-resizing, body.sidebar-resizing * { cursor: col-resize !important; 
 .activity-status-badge.attention, .pane-activity.attention { --activity-color: #c586c0; }
 .activity-status-badge.blocked, .pane-activity.blocked { --activity-color: #f0883e; }
 .activity-status-badge.blocked { min-width: 72px; }
+.program-activity { position: relative; overflow: hidden; }
+.program-activity.error { --activity-color: var(--status-error); }
+.program-activity.done { --activity-color: var(--status-ok); }
+.activity-status-badge.program-activity .pane-activity-state { background: transparent; padding: 0; }
+.program-progress { position: absolute; bottom: 0; left: 0; height: 2px; background: var(--activity-color); }
+.program-report {
+  display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: start; gap: 8px; padding: 8px 0;
+  font-size: 11px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.program-report + .program-report { border-top: 1px solid var(--border); }
+.program-report strong { color: var(--md-heading); }
+.program-report code, .program-report small { display: block; font-size: 10px; color: var(--muted); }
+.program-report p { margin: 3px 0; }
 .activity-status-count {
   min-width: 14px; height: 14px; display: inline-grid; place-items: center; padding: 0 3px; border-radius: 7px;
   background: color-mix(in srgb, var(--activity-color) 24%, var(--sidebar)); font-variant-numeric: tabular-nums; letter-spacing: 0;
@@ -855,6 +876,9 @@ body.pane-resizing .layout-divider.horizontal { cursor: row-resize; }
 .pane-artifacts:hover, .pane-artifacts.active {
   border-color: color-mix(in srgb, var(--artifact) 75%, var(--border));
   background: color-mix(in srgb, var(--artifact) 14%, var(--panel));
+}
+.terminal-artifact-count.pending, .pane-artifacts.pending {
+  border-color: var(--artifact); background: var(--artifact); color: var(--artifact-ink);
 }
 .connection { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .connection.connecting, .connection.recovering { background: #d29922; }
@@ -1683,6 +1707,7 @@ body.pane-resizing .layout-divider.horizontal { cursor: row-resize; }
   .sidebar-header { min-height: 44px; align-items: flex-end; padding: env(safe-area-inset-top) 4px 0 14px; }
   .sidebar-header > div { height: 44px; align-items: center; }
   .icon-button { width: 40px; height: 40px; }
+  .sidebar-header .inbox-button span { top: 1px; right: 4px; }
   .sidebar-resize-handle { display: none; }
   .sidebar-scrim { display: block; position: absolute; inset: 0; z-index: 12; border: 0; background: rgba(0,0,0,.52); }
   .tree-search { height: 36px; margin: 4px 8px; padding: 0 10px; }

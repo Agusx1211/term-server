@@ -1,10 +1,11 @@
-import type { FileEntry } from "../../shared/types";
+import type { FileEntry, PanelSummary } from "../../shared/types";
 
 export interface ArtifactOrigin {
   id: string;
   sessionId: string;
   terminalName: string;
   agentKind?: string;
+  panel?: PanelSummary;
 }
 
 export type ResourceType = "text" | "image" | "pdf" | "audio" | "video";

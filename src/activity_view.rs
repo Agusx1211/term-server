@@ -14,6 +14,10 @@ use uuid::Uuid;
 const STATE_FILE: &str = "activity-views.json";
 const SCHEMA_VERSION: u8 = 1;
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityView {
@@ -21,6 +25,8 @@ pub struct ActivityView {
     pub agent_completed_at: u64,
     #[serde(default)]
     pub command_completed_at: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub program_completed_at: u64,
 }
 
 impl ActivityView {
@@ -28,6 +34,7 @@ impl ActivityView {
         Self {
             agent_completed_at: self.agent_completed_at.max(update.agent_completed_at),
             command_completed_at: self.command_completed_at.max(update.command_completed_at),
+            program_completed_at: self.program_completed_at.max(update.program_completed_at),
         }
     }
 }
@@ -166,7 +173,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn updates_both_watermarks_monotonically() {
+    fn updates_all_watermarks_monotonically() {
         let service = ActivityViewService::in_memory();
         let terminal_id = Uuid::new_v4();
 
@@ -177,12 +184,14 @@ mod tests {
                     ActivityView {
                         agent_completed_at: 90,
                         command_completed_at: 100,
+                        program_completed_at: 150,
                     },
                 )
                 .unwrap(),
             ActivityView {
                 agent_completed_at: 90,
                 command_completed_at: 100,
+                program_completed_at: 150,
             }
         );
         assert_eq!(
@@ -192,12 +201,14 @@ mod tests {
                     ActivityView {
                         agent_completed_at: 80,
                         command_completed_at: 120,
+                        program_completed_at: 140,
                     },
                 )
                 .unwrap(),
             ActivityView {
                 agent_completed_at: 90,
                 command_completed_at: 120,
+                program_completed_at: 150,
             }
         );
     }
@@ -215,6 +226,7 @@ mod tests {
                         ActivityView {
                             agent_completed_at: 200,
                             command_completed_at: 0,
+                            program_completed_at: 0,
                         },
                     )
                     .unwrap();
@@ -227,6 +239,7 @@ mod tests {
                         ActivityView {
                             agent_completed_at: 0,
                             command_completed_at: 300,
+                            program_completed_at: 0,
                         },
                     )
                     .unwrap();
@@ -238,6 +251,7 @@ mod tests {
             ActivityView {
                 agent_completed_at: 200,
                 command_completed_at: 300,
+                program_completed_at: 0,
             }
         );
     }
@@ -253,6 +267,7 @@ mod tests {
                 ActivityView {
                     agent_completed_at: 123,
                     command_completed_at: 456,
+                    program_completed_at: 789,
                 },
             )
             .unwrap();
@@ -263,6 +278,7 @@ mod tests {
             ActivityView {
                 agent_completed_at: 123,
                 command_completed_at: 456,
+                program_completed_at: 789,
             }
         );
         reloaded.remove(terminal_id).unwrap();
@@ -284,6 +300,7 @@ mod tests {
                 ActivityView {
                     agent_completed_at: 1,
                     command_completed_at: 2,
+                    program_completed_at: 0,
                 },
             )
             .unwrap();
@@ -308,6 +325,7 @@ mod tests {
                 ActivityView {
                     agent_completed_at: 2,
                     command_completed_at: 0,
+                    program_completed_at: 0,
                 },
             )
             .unwrap();
@@ -334,6 +352,7 @@ mod tests {
                     ActivityView {
                         agent_completed_at: 100,
                         command_completed_at: 200,
+                        program_completed_at: 0,
                     },
                 )
                 .is_err()

@@ -44,6 +44,10 @@ fn default_client_dir() -> PathBuf {
 #[cfg(unix)]
 #[derive(Debug, Clone, Subcommand)]
 pub enum CliCommand {
+    /// Report a program's status to this terminal over stdout (OSC 7501).
+    Report(crate::program_status::ReportCli),
+    /// Publish an interactive artifact from JSON on stdin, or read its answer.
+    Panel(crate::panels::cli::PanelCli),
     /// Request secret or sudo access through the originating terminal.
     Access(AccessCli),
 }
